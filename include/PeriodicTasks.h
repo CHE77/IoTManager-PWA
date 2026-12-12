@@ -1,10 +1,10 @@
 #pragma once
-#include <esp_system.h>
 #include "Global.h"
 #include "WsServer.h"
 #include "utils/TimeUtils.h"
 
 #ifdef ESP32
+#include <esp_system.h>
 #include <rom/rtc.h>
 #endif
 

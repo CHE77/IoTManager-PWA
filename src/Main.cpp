@@ -9,7 +9,6 @@
 #include "DebugTrace.h"
 #if defined(ESP32)
 #include <esp_task_wdt.h>
-#include <WiFi.h>//===============
 #endif
 #if defined(esp32s2_4mb) || defined(esp32s3_16mb)
 #include <USB.h>
@@ -207,11 +206,6 @@ void setup() {
 #else
     WiFiUtilsItit();
 #endif
-
-#if defined(ESP32)
-    WiFi.setSleep(false);               // Запрещаем Wi-Fi засыпать (убирает разрывы каждые 15-20 сек)
-    WiFi.setTxPower(WIFI_POWER_15dBm);  // Снижаем пиковую нагрузку на питание RF (лечит клоны S3 N16R8)
-#endif
 // инициализация асинхронного веб сервера и веб сокетов
 #ifdef ASYNC_WEB_SERVER
     asyncWebServerInit();
@@ -310,6 +304,7 @@ void setup() {
     bootloop_panic_count = 0;
 #endif // RESTART_DEBUG_INFO
 
+#if defined(ESP32)
     log_i("Total heap: %d", ESP.getHeapSize());
     log_i("Free heap: %d", ESP.getFreeHeap());
     
@@ -322,6 +317,13 @@ void setup() {
     } else {
         Serial.println("ОШИБКА: PSRAM не обнаружена!");
     }
+#else
+    // ESP8266
+    Serial.printf("Свободно heap: %d\n", ESP.getFreeHeap());
+    Serial.printf("Максимальный свободный блок: %d\n", ESP.getMaxFreeBlockSize());
+    Serial.printf("Фрагментация heap: %d%%\n", ESP.getHeapFragmentation());
+    Serial.println("ESP8266: PSRAM не поддерживается!");
+#endif
 }
 
 void loop() {

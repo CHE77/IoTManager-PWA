@@ -8,7 +8,10 @@
 #include "Logging.h"
 #include "ModbusClientRTU.h"
 #include "CoilData.h"
+#if defined(ESP32)
 #include <esp_heap_caps.h>
+#endif
+
 
 // Вспомогательные функции выделения памяти в PSRAM с безопасным откатом в DRAM
 static inline void* psramOrDramMalloc(size_t size) {
@@ -24,7 +27,11 @@ static inline void* psramOrDramMalloc(size_t size) {
 
 static inline void psramOrDramFree(void* p) {
     if (!p) return;
+#if defined(ESP32)
     heap_caps_free(p);
+#else
+    free(p);
+#endif
 }
 
 // Кастомный аллокатор для размещения std::map/std::vector в PSRAM

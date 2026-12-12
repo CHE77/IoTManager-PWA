@@ -10,7 +10,9 @@
 #include "AudioFileSourceICYStream.h"
 #include "AudioFileSourceBuffer.h"
 #include "AudioOutputI2S.h"
+#if defined(ESP32)
 #include "esp_task_wdt.h"
+#endif
 
 // Декодеры поддерживаемых кодеков
 #include "AudioGeneratorMP3.h"
@@ -401,7 +403,11 @@ private:
             delete buff;
         }
         if (psramBuf) {
+#if defined(ESP32)
             heap_caps_free(psramBuf);
+#else
+            free(psramBuf);
+#endif
         }
         if (file) {
             file->close();
@@ -492,7 +498,9 @@ private:
     static void radioWorker(void* pvParameters) {
         Radio1334* instance = static_cast<Radio1334*>(pvParameters);
 
+#if defined(ESP32)
         esp_task_wdt_delete(NULL);
+#endif
         vTaskDelay(pdMS_TO_TICKS(200));
 
         while (instance->_taskRunning) {
@@ -572,6 +580,7 @@ public:
 
         jsonRead(parameters, "volume", _volume);
 
+#if defined(ESP32)
         xTaskCreatePinnedToCore(
             Radio1334::radioWorker,
             "UdaRadioTask",
@@ -581,6 +590,16 @@ public:
             &_radioTaskHandle,
             0
         );
+#else
+        xTaskCreate(
+            Radio1334::radioWorker,
+            "UdaRadioTask",
+            8192,
+            this,
+            12,
+            &_radioTaskHandle
+        );
+#endif
     }
 
     ~Radio1334() {

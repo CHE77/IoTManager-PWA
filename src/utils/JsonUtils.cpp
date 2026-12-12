@@ -345,7 +345,9 @@ void jsonErrorDetected() {
     */
 #include "utils/JsonUtils.h"
 #include "utils/FileUtils.h"
+#if defined(ESP32)
 #include <esp_heap_caps.h>
+#endif
 /*
 // ----------------------------------------------------------------------------------
 // Кастомный аллокатор для ArduinoJson с поддержкой PSRAM
@@ -369,11 +371,19 @@ struct SpiRamAllocator {
 };
 */
 // Определяем адаптивный документ, который использует PSRAM
+#if defined(ESP32)
 typedef BasicJsonDocument<SpiRamAllocator> SpiJsonDocument;
+#else
+typedef BasicJsonDocument<StandardAllocator> SpiJsonDocument;
+#endif
 
 // Helper для получения безопасного размера буфера
 static size_t getBufferSize() {
+#if defined(ESP32)
     return psramFound() ? (JSON_BUFFER_SIZE * 2) : JSON_BUFFER_SIZE;
+#else
+    return JSON_BUFFER_SIZE;
+#endif
 }
 
 // new================================================================================

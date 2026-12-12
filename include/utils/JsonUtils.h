@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 
 // Аллокатор для выделения памяти ArduinoJson в PSRAM
+#if defined(ESP32)
 struct SpiRamAllocator {
   void* allocate(size_t size) {
     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -15,8 +16,19 @@ struct SpiRamAllocator {
     return heap_caps_realloc(ptr, new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   }
 };
+#else
+struct StandardAllocator {
+  void* allocate(size_t size) { return malloc(size); }
+  void deallocate(void* pointer) { free(pointer); }
+  void* reallocate(void* ptr, size_t new_size) { return realloc(ptr, new_size); }
+};
+#endif
 
+#if defined(ESP32)
 using SpiJsonDocument = BasicJsonDocument<SpiRamAllocator>;
+#else
+using SpiJsonDocument = BasicJsonDocument<StandardAllocator>;
+#endif
 
 extern String jsonReadStrDoc(SpiJsonDocument& doc, String name);
 extern void jsonWriteStrDoc(SpiJsonDocument& doc, String name, String value);
