@@ -1,0 +1,23 @@
+{
+  "name": "iotmanager-svelte-reconstruction",
+  "version": "0.14.7",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5174 --strictPort",
+    "build": "vite build",
+    "test": "node --test tests/*.test.js",
+    "compare:layout": "node scripts/compare-layout.mjs",
+    "docs": "node scripts/docs.mjs",
+    "build:bundle": "vite build --config vite.bundle.config.js && node scripts/pack.mjs",
+    "preview:bundle": "node scripts/preview-bundle.mjs"
+  },
+  "devDependencies": {
+    "svelte": "4.2.20",
+    "vite": "5.4.21",
+    "@sveltejs/vite-plugin-svelte": "3.1.2"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.0"
+  }
+}

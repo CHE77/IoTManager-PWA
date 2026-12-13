@@ -1,0 +1,4 @@
+export function transactionId(){if(!globalThis.crypto?.randomUUID)throw Error('Генерация UUID недоступна: используйте локальный Web Lab');return globalThis.crypto.randomUUID()}
+function checked(receipt,id){if(receipt?.id!==id||receipt.state!=='committed'||!Number.isSafeInteger(receipt.revision))throw Error('Нет подтверждения транзакции');return receipt}
+// Do not replay a mutation after a timeout or disconnect. Query its durable receipt.
+export async function commitWithRecovery(transport,id,cmd,payload){try{return checked(await transport.tx(cmd,payload),id)}catch(first){try{return checked(await transport.txStatus(id),id)}catch{throw Error('Результат транзакции '+id+' не подтверждён: '+first.message+'. Не повторяйте запись вслепую. Проверьте ID в разделе «Диагностика» и перечитайте конфигурацию.')}}}

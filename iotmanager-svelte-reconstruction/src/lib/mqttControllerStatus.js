@@ -1,0 +1,3 @@
+// Firmware src/MqttClient.cpp: getStateStr and handleMqttStatus.
+const codes={e1:'Нет ответа от сервера',e2:'Соединение разорвано',e3:'Ошибка соединения',e4:'Отключено',e5:'Подключено',e6:'Ошибка версии MQTT',e7:'Отклонён Client ID',e8:'Не удалось подключиться',e9:'Неверный логин или пароль',e10:'Не авторизован',e11:'Не задан сервер',e12:'Не задан логин или пароль',e13:'Подключение в процессе'};
+export function mqttControllerStatus(info,lab=false){if(lab)return {text:'Не моделируется',state:'unknown'};const code=info?.mqtt;if(typeof code!=='string'||!Object.hasOwn(codes,code))return {text:'Нет данных о состоянии MQTT',state:'unknown'};return {text:codes[code],state:code==='e5'?'online':code==='e13'?'waiting':'error'};}

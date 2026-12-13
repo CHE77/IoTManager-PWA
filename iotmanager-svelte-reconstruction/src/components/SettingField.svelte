@@ -1,0 +1,4 @@
+<script>
+ export let label;export let value='';export let type='text';export let disabled=false;export let onChange=()=>{};export let choices=[];
+</script>
+<label class="setting-row"><span>{label}</span>{#if type==='toggle'}<button type="button" class="switch" class:on={Boolean(Number(value))||value===true||value==='true'} role="switch" aria-label={label} aria-checked={Boolean(Number(value))||value===true||value==='true'} {disabled} on:click={()=>onChange(!(Boolean(Number(value))||value===true||value==='true'))}><span></span></button>{:else if type==='select'}<select {disabled} {value} on:change={e=>onChange(e.currentTarget.value)}>{#each choices as choice}<option value={choice}>{choice}</option>{/each}</select>{:else}<input {disabled} type={type} value={value??''} on:input={e=>onChange(type==='number'?e.currentTarget.valueAsNumber:e.currentTarget.value)}/>{/if}</label>

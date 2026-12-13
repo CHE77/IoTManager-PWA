@@ -1,0 +1,28 @@
+# Generated dependencies and build products
+node_modules/
+dist/
+dist-bundle/
+.vite/
+.venv/
+__pycache__/
+*.py[cod]
+# Local credentials and device/broker runtime state
+.env
+.env.*
+*.pem
+*.key
+passwd
+*.log
+/iotmanager-web-lab/assets/
+/iotmanager-web-lab/state/
+/iotmanager-web-lab/state-*/
+/iotmanager-web-lab/mqtt-local/
+/iotmanager-web-lab/logs/
+/iotmanager-web-lab/.*.lock
+/iotmanager-web-lab/.stack.lock
+/iotmanager-svelte-reconstruction/public/module-docs.json
+# User exports, not source fixtures
+iotmanager-config-backup*.json
+iotmanager-layout-comparison*.json
+iotmanager-diagnostics*.json
+export.json

@@ -1,0 +1,6 @@
+export function proxies(env=process.env){
+ const lab='http://127.0.0.1:8765';const p={'/ws':{target:lab,ws:true,changeOrigin:true,configure(proxy){proxy.on('proxyReqWs',req=>req.setHeader('origin',lab))}},'/lab-fs':{target:lab,changeOrigin:true,configure(proxy){proxy.on('proxyReq',req=>req.setHeader('origin',lab))}}};
+ if(env.IOTM_ESP_ONLY==='1'){delete p['/ws'];delete p['/lab-fs'];}
+ const host=env.IOTM_ESP_HOST;if(host){if(!/^(?:[a-zA-Z0-9-]+\.)*[a-zA-Z0-9-]+$/.test(host))throw Error('IOTM_ESP_HOST: укажите IPv4 или имя устройства, без http:// и порта');p['/esp-ws']={target:`ws://${host}:81`,ws:true,changeOrigin:true,rewrite:()=>'/'};p['/esp-api']={target:`http://${host}`,changeOrigin:true,rewrite:path=>path.replace(/^\/esp-api/,'')||'/',bypass(req){if(req.method!=='GET')return false;const u=new URL(req.url,'http://localhost');let path;try{path=decodeURIComponent(u.pathname.replace(/^\/esp-api/,''))}catch{return false}if(/^\/(?:set|status|edit|ui|update|localota|localota_handler|restart)(?:\/|$)/.test(path))return false;if(path==='/login'&&u.search)return false;if(path==='/list'&&!u.searchParams.has('dir'))return false;if(!['/list','/login'].includes(path)&&u.searchParams.get('download')!=='1')return false}}}
+ return p;
+}

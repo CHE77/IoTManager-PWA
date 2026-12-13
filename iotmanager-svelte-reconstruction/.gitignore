@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.vite/
+
+dist-bundle/
+release/
+public/module-docs.json
