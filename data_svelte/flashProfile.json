@@ -1,7 +1,7 @@
 {
     "projectProp": {
         "platformio": {
-            "default_envs": "esp32s3_n16r8"
+            "default_envs": "esp32_4mb"
         }
     },
     "modules": {
@@ -28,7 +28,7 @@
             },
             {
                 "path": "src/modules/virtual/Loging",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/Loging2",
@@ -48,7 +48,7 @@
             },
             {
                 "path": "src/modules/virtual/Lognew2",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/LogSd",
@@ -72,7 +72,7 @@
             },
             {
                 "path": "src/modules/virtual/Ping",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/RingBuffer",
@@ -146,7 +146,7 @@
             },
             {
                 "path": "src/modules/sensors/AnalogAdc",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/BH_1750",
@@ -222,7 +222,7 @@
             },
             {
                 "path": "src/modules/sensors/ExternalMQTT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/F1031",
@@ -278,7 +278,7 @@
             },
             {
                 "path": "src/modules/sensors/Mhz19",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/ModbusGroup",
@@ -290,7 +290,7 @@
             },
             {
                 "path": "src/modules/sensors/MQgas",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/NoiseAdc",
@@ -350,7 +350,7 @@
             },
             {
                 "path": "src/modules/sensors/SoftRTC",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/Sonar",
@@ -376,11 +376,11 @@
             },
             {
                 "path": "src/modules/exec/Blink",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/BrokerMQTT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/ButtonIn",
@@ -392,7 +392,7 @@
             },
             {
                 "path": "src/modules/exec/Buzzer",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/EctoControlAdapter",
@@ -432,7 +432,7 @@
             },
             {
                 "path": "src/modules/exec/Mcp23017",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/Mfrc522",
@@ -448,7 +448,7 @@
             },
             {
                 "path": "src/modules/exec/Multitouch",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/MyLo_ra",
@@ -468,7 +468,7 @@
             },
             {
                 "path": "src/modules/exec/Pwm32",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/Pwm8266",
@@ -484,7 +484,7 @@
             },
             {
                 "path": "src/modules/exec/RadioPCM5102",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/SDcard",
@@ -512,11 +512,11 @@
             },
             {
                 "path": "src/modules/exec/TelegramLT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/Telegram_v2",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/Thermostat",

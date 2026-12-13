@@ -4,16 +4,30 @@
 #include <ArduinoJson.h>
 
 // Аллокатор для выделения памяти ArduinoJson в PSRAM
+// При недостатке PSRAM (или её отсутствии) переключается на стандартный DRAM-хип
 #if defined(ESP32)
 struct SpiRamAllocator {
   void* allocate(size_t size) {
-    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (psramFound()) {
+      return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    return malloc(size);
   }
   void deallocate(void* pointer) {
-    heap_caps_free(pointer);
+    if (!pointer) {
+      return;
+    }
+    if (psramFound()) {
+      heap_caps_free(pointer);
+    } else {
+      free(pointer);
+    }
   }
   void* reallocate(void* ptr, size_t new_size) {
-    return heap_caps_realloc(ptr, new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (psramFound()) {
+      return heap_caps_realloc(ptr, new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    return realloc(ptr, new_size);
   }
 };
 #else

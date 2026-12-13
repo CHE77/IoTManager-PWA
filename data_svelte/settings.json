@@ -1,9 +1,9 @@
 {
-    "name": "ESP16s3_Mcp23017",
-    "apssid": "ESP16s3_Mcp23017",
+    "name": "ESP8266-test",
+    "apssid": "ESP8266-test",
     "appass": "",
-    "routerssid": "mega",
-    "routerpass": "11111111",
+    "routerssid": "StarNet - av.home",
+    "routerpass": "4857544311F641AA",
     "timezone": 2,
     "ntp": "pool.ntp.org",
     "weblogin": "admin",

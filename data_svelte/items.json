@@ -35,7 +35,80 @@
     },
     {
         "global": 0,
-        "name": "2. Math library",
+        "name": "2. График",
+        "type": "Writing",
+        "subtype": "Loging",
+        "id": "log",
+        "widget": "chart2",
+        "page": "Графики",
+        "descr": "Температура",
+        "num": 2,
+        "int": 5,
+        "logid": "t",
+        "daysSave": 5,
+        "daysShow": 0,
+        "points": 300,
+        "moduleName": "Loging"
+    },
+    {
+        "global": 0,
+        "name": "3. График по событию",
+        "type": "Writing",
+        "subtype": "Loging",
+        "id": "log",
+        "widget": "chart2",
+        "page": "Графики",
+        "descr": "Температура",
+        "int": 0,
+        "num": 3,
+        "daysSave": 5,
+        "daysShow": 0,
+        "points": 300,
+        "moduleName": "Loging"
+    },
+    {
+        "global": 0,
+        "name": "4. График двойной (линия)",
+        "type": "line",
+        "subtype": "Lognew2",
+        "id": "logn2",
+        "widget": "chart7",
+        "page": "Графики",
+        "descr": "Датчики",
+        "num": 4,
+        "int": 1,
+        "lognid1": "t",
+        "lognid2": "h",
+        "points": 300,
+        "label1": "Temp, С",
+        "label2": "Hum, %",
+        "daysSave": 5,
+        "daysShow": 0,
+        "moduleName": "Lognew2"
+    },
+    {
+        "global": 0,
+        "name": "5. График двойной (столбики)",
+        "type": "bar",
+        "subtype": "Lognew2",
+        "id": "logn2",
+        "widget": "chart8",
+        "page": "Графики",
+        "descr": "Датчики",
+        "num": 5,
+        "int": 1,
+        "lognid1": "t",
+        "lognid2": "h",
+        "points": 300,
+        "label1": "T, С",
+        "label2": "H, %",
+        "daysSave": 5,
+        "daysShow": 0,
+        "moduleName": "Lognew2"
+    },
+    {
+        "global": 0,
+        "name": "6. Math library",
         "type": "Reading",
         "subtype": "IoTMath",
         "id": "math",
@@ -49,12 +122,31 @@
                 1
             ]
         },
-        "num": 2,
+        "num": 6,
         "moduleName": "IoTMath"
     },
     {
         "global": 0,
-        "name": "3. Время работы",
+        "name": "7. Ping",
+        "type": "Reading",
+        "subtype": "Ping",
+        "id": "ping",
+        "needSave": 0,
+        "widget": "nil",
+        "page": "",
+        "descr": "",
+        "ip": "8.8.8.8",
+        "timeout": 5,
+        "interval": 1,
+        "data_size": 0,
+        "count": 0,
+        "tos": 0,
+        "num": 7,
+        "moduleName": "Ping"
+    },
+    {
+        "global": 0,
+        "name": "8. Время работы",
         "type": "Writing",
         "subtype": "Runtime",
         "id": "runtime18",
@@ -75,12 +167,12 @@
                 1
             ]
         },
-        "num": 3,
+        "num": 8,
         "moduleName": "Runtime"
     },
     {
         "global": 0,
-        "name": "4. Таймер",
+        "name": "9. Таймер",
         "type": "Writing",
         "subtype": "Timer",
         "id": "timer",
@@ -111,12 +203,12 @@
                 1
             ]
         },
-        "num": 4,
+        "num": 9,
         "moduleName": "Timer"
     },
     {
         "global": 0,
-        "name": "5. Свой сервер обновлений",
+        "name": "10. Свой сервер обновлений",
         "type": "Reading",
         "subtype": "UpdateServer",
         "id": "UpdateServer",
@@ -133,12 +225,12 @@
                 1
             ]
         },
-        "num": 5,
+        "num": 10,
         "moduleName": "UpdateServer"
     },
     {
         "global": 0,
-        "name": "6. Окно ввода числа (переменная)",
+        "name": "11. Окно ввода числа (переменная)",
         "type": "Reading",
         "subtype": "Variable",
         "id": "value",
@@ -169,12 +261,12 @@
                 3
             ]
         },
-        "num": 6,
+        "num": 11,
         "moduleName": "Variable"
     },
     {
         "global": 0,
-        "name": "7. Окно ввода времени",
+        "name": "12. Окно ввода времени",
         "type": "Reading",
         "subtype": "Variable",
         "id": "time",
@@ -195,12 +287,12 @@
                 1
             ]
         },
-        "num": 7,
+        "num": 12,
         "moduleName": "Variable"
     },
     {
         "global": 0,
-        "name": "8. Окно ввода даты",
+        "name": "13. Окно ввода даты",
         "type": "Reading",
         "subtype": "Variable",
         "id": "time",
@@ -221,12 +313,12 @@
                 1
             ]
         },
-        "num": 8,
+        "num": 13,
         "moduleName": "Variable"
     },
     {
         "global": 0,
-        "name": "9. Окно ввода текста",
+        "name": "14. Окно ввода текста",
         "type": "Reading",
         "subtype": "Variable",
         "id": "txt",
@@ -247,12 +339,12 @@
                 1
             ]
         },
-        "num": 9,
+        "num": 14,
         "moduleName": "Variable"
     },
     {
         "global": 0,
-        "name": "10. Вывод значения",
+        "name": "15. Вывод значения",
         "type": "Reading",
         "subtype": "Variable",
         "id": "vout",
@@ -283,12 +375,12 @@
                 3
             ]
         },
-        "num": 10,
+        "num": 15,
         "moduleName": "Variable"
     },
     {
         "global": 0,
-        "name": "11. Виртуальная кнопка",
+        "name": "16. Виртуальная кнопка",
         "type": "Reading",
         "subtype": "VButton",
         "id": "vbtn",
@@ -309,18 +401,260 @@
                 1
             ]
         },
-        "num": 11,
+        "num": 16,
         "moduleName": "VButton"
     },
     {
         "header": "sensors"
     },
     {
+        "global": 0,
+        "name": "17. Аналоговый сенсор",
+        "type": "Reading",
+        "subtype": "AnalogAdc",
+        "id": "t",
+        "widget": "anydataTmp",
+        "page": "Сенсоры",
+        "descr": "Температура",
+        "needSave": 0,
+        "map": "1,1024,1,100",
+        "plus": 0,
+        "multiply": 1,
+        "round": 1,
+        "pin": 0,
+        "int": 15,
+        "avgSteps": 1,
+        "order": 1,
+        "options": {
+            "needSave": [
+                0,
+                1
+            ],
+            "global": [
+                0,
+                1
+            ],
+            "round": [
+                0,
+                1,
+                2,
+                3
+            ]
+        },
+        "num": 17,
+        "moduleName": "AnalogAdc"
+    },
+    {
+        "global": 0,
+        "name": "18. MQTT парсер",
+        "type": "Reading",
+        "subtype": "ExternalMQTT",
+        "id": "MQTTin",
+        "widget": "",
+        "page": "",
+        "descr": "",
+        "sensor": "",
+        "topic": "",
+        "isJson": 1,
+        "round": "",
+        "orange": 60,
+        "red": 120,
+        "offline": 180,
+        "int": 60,
+        "debug": 0,
+        "num": 18,
+        "moduleName": "ExternalMQTT"
+    },
+    {
+        "global": 0,
+        "name": "19. MHZ-19 CO2 UART",
+        "type": "Reading",
+        "subtype": "Mhz19uart",
+        "id": "co2uart",
+        "widget": "anydataPpm",
+        "page": "Сенсоры",
+        "descr": "CO2uart",
+        "plus": 0,
+        "multiply": 1,
+        "round": 1,
+        "warmUp": 120,
+        "rxPin": 13,
+        "txPin": 12,
+        "int": 15,
+        "range": 5000,
+        "ABC": 1,
+        "num": 19,
+        "moduleName": "Mhz19"
+    },
+    {
+        "global": 0,
+        "name": "20. MHZ-19 CO2 PWM",
+        "type": "Reading",
+        "subtype": "Mhz19pwm",
+        "id": "co2pwm",
+        "widget": "anydataPpm",
+        "page": "Сенсоры",
+        "descr": "CO2pwm",
+        "plus": 0,
+        "multiply": 1,
+        "round": 1,
+        "warmUp": 120,
+        "pin": 15,
+        "maxRetriesNotAvailable": 10,
+        "int": 300,
+        "num": 20,
+        "moduleName": "Mhz19"
+    },
+    {
+        "global": 0,
+        "name": "21. MHZ-19 Температура UART",
+        "type": "Reading",
+        "subtype": "Mhz19temp",
+        "id": "Mhz19temp",
+        "widget": "anydataTmp",
+        "page": "Сенсоры",
+        "descr": "Температура",
+        "plus": 0,
+        "multiply": 1,
+        "round": 1,
+        "rxPin": 13,
+        "txPin": 12,
+        "int": 30,
+        "num": 21,
+        "moduleName": "Mhz19"
+    },
+    {
+        "global": 0,
+        "name": "22. MQ газовые анализаторы",
+        "type": "Reading",
+        "subtype": "MQgas",
+        "id": "MQ",
+        "widget": "anydataPpm",
+        "page": "Сенсоры",
+        "descr": "MQ-135",
+        "Series": 135,
+        "Gas": "CO2",
+        "Rl on board": 10,
+        "Ro in clean air": 0,
+        "Rl/Ro in clean air": 0,
+        "PPM in clean air": 397.13,
+        "aLimit": -0.42,
+        "bLimit": 1.92,
+        "Warm up time": 60,
+        "Sample interval": 20,
+        "Sample times": 10,
+        "Calibtation intensity": 5,
+        "autoCalibration": 1,
+        "autoCalib.Period": 24,
+        "TempHum correction": 1,
+        "temperature": 20,
+        "idTempSensor": "",
+        "humidity": 50,
+        "idHumSensor": "",
+        "k1": 0.00672096284322792,
+        "k2": -0.0159038179354688,
+        "b1": -0.741244323718154,
+        "b2": 1.77535862501753,
+        "Debug": 1,
+        "plus": 0,
+        "multiply": 1,
+        "round": 1,
+        "pin-Esp32": 34,
+        "operating voltage": 3.3,
+        "int": 15,
+        "num": 22,
+        "moduleName": "MQgas"
+    },
+    {
+        "global": 0,
+        "name": "23. Часы реального времени (программные)",
+        "type": "Reading",
+        "subtype": "SoftRTC",
+        "id": "softRTC",
+        "widget": "anydataDef",
+        "page": "Таймеры",
+        "descr": "UT softRTC",
+        "winterTime": 2,
+        "summerTime": 3,
+        "ticker": 0,
+        "int": 10,
+        "debug": 1,
+        "btn-setUTime": "0",
+        "btn-setSysTime": "d-m-y h:m:s",
+        "num": 23,
+        "moduleName": "SoftRTC"
+    },
+    {
+        "global": 0,
+        "name": "24. Часы реального времени (программные) Статус",
+        "type": "Reading",
+        "subtype": "SoftRTCsyncStatus",
+        "id": "softRTCsyncStatus",
+        "widget": "anydataDef",
+        "page": "Таймеры",
+        "descr": "softRTC Sync Status",
+        "ticker": 1,
+        "debug": 1,
+        "num": 24,
+        "moduleName": "SoftRTC"
+    },
+    {
         "header": "executive_devices"
     },
     {
         "global": 0,
-        "name": "12. Кнопка подключенная к пину",
+        "name": "25. Многоканальное мигание",
+        "type": "Writing",
+        "subtype": "Blink",
+        "id": "blink",
+        "widget": "toggle",
+        "page": "Кнопки",
+        "descr": "Blink",
+        "int": 0,
+        "inverse": 0,
+        "indication": 1,
+        "val": 0,
+        "pwmChannelMask": 0,
+        "num": 25,
+        "moduleName": "Blink"
+    },
+    {
+        "global": 0,
+        "name": "26. BrokerMQTT",
+        "type": "Reading",
+        "subtype": "BrokerMQTT",
+        "id": "broker",
+        "widget": "",
+        "page": "",
+        "descr": "",
+        "int": 10,
+        "value": "",
+        "port": 1883,
+        "user": "root",
+        "pass": "4321",
+        "brige": 1,
+        "server": "http://iotmanager.org",
+        "srvUser": "rise",
+        "srvPass": "3hostel3",
+        "srvPort": 1883,
+        "debug": 1,
+        "order": 1,
+        "options": {
+            "global": [
+                0,
+                1
+            ],
+            "debug": [
+                0,
+                1
+            ]
+        },
+        "num": 26,
+        "moduleName": "BrokerMQTT"
+    },
+    {
+        "global": 0,
+        "name": "27. Кнопка подключенная к пину",
         "type": "Writing",
         "subtype": "ButtonIn",
         "id": "btn",
@@ -363,12 +697,12 @@
                 1
             ]
         },
-        "num": 12,
+        "num": 27,
         "moduleName": "ButtonIn"
     },
     {
         "global": 0,
-        "name": "13. Управление пином",
+        "name": "28. Управление пином",
         "type": "Writing",
         "subtype": "ButtonOut",
         "needSave": 0,
@@ -394,133 +728,72 @@
                 1
             ]
         },
-        "num": 13,
+        "num": 28,
         "moduleName": "ButtonOut"
     },
     {
         "global": 0,
-        "name": "14. Расширитель портов Mcp23017",
-        "type": "Reading",
-        "subtype": "Mcp23017",
-        "id": "Mcp",
-        "widget": "",
-        "page": "",
-        "descr": "",
-        "int": "0",
-        "addr": "0x20",
-        "index": 1,
-        "order": 1,
-        "options": {
-            "global": [
-                0,
-                1
-            ],
-            "addr": [
-                "0x20",
-                "0x21",
-                "0x22",
-                "0x23",
-                "0x24",
-                "0x25",
-                "0x26",
-                "0x27"
-            ],
-            "index": [
-                1,
-                2,
-                3,
-                4
-            ]
-        },
-        "num": 14,
-        "moduleName": "Mcp23017"
-    },
-    {
-        "global": 0,
-        "name": "15. Сенсорная кнопка",
+        "name": "29. Пассивный звуковой извещатель",
         "type": "Writing",
-        "subtype": "Multitouch",
-        "id": "impulse",
-        "widget": "anydataDef",
+        "subtype": "Buzzer",
+        "id": "buzzer",
+        "widget": "toggle",
         "page": "Кнопки",
-        "descr": "Количество нажатий",
-        "needSave": 0,
-        "int": 300,
-        "inv": 1,
-        "pin": 16,
-        "pinMode": "INPUT",
-        "debounceDelay": 50,
-        "PWMDelay": 500,
-        "num": 15,
-        "moduleName": "Multitouch"
-    },
-    {
-        "global": 0,
-        "name": "16. I2S Radio",
-        "type": "Reading",
-        "subtype": "RadioPCM5102",
-        "id": "pcm51",
-        "widget": "",
-        "page": "Radio",
-        "descr": "",
-        "int": 1,
-        "pins": "15,16,21,-1",
-        "volume": 40,
+        "descr": "Buzzer",
+        "int": 4000,
+        "pin": 14,
+        "freq": 2000,
+        "duration": 1000,
+        "beatLevel": 4,
+        "tempo": 120,
+        "tempoCorrection": 1,
+        "pauseBetween": 0,
+        "transpose": 0,
+        "cycle": 0,
+        "indication": 1,
+        "val": 0,
         "order": 1,
         "options": {
             "global": [
                 0,
                 1
-            ],
-            "needSave": [
-                0,
-                1
             ]
         },
-        "num": 16,
-        "moduleName": "RadioPCM5102"
+        "num": 29,
+        "moduleName": "Buzzer"
     },
     {
         "global": 0,
-        "name": "17. Телеграм-Бот v2",
+        "name": "30. PWM ESP32",
         "type": "Writing",
-        "subtype": "Telegram_v2",
+        "subtype": "Pwm32",
+        "id": "pwm",
+        "widget": "range",
+        "page": "Кнопки",
+        "descr": "PWM",
+        "int": 0,
+        "pin": 2,
+        "freq": 5000,
+        "ledChannel": 2,
+        "PWM_resolution": 10,
+        "val": 0,
+        "apin": -1,
+        "num": 30,
+        "moduleName": "Pwm32"
+    },
+    {
+        "global": 0,
+        "name": "31. Телеграм-Лайт",
+        "type": "Writing",
+        "subtype": "TelegramLT",
         "id": "tg",
         "widget": "",
         "page": "",
         "descr": "",
-        "int": 10,
         "token": "",
         "chatID": "",
-        "autos": 1,
-        "receiveMsg": 1,
-        "textMode": "0",
-        "OTA": 0,
-        "order": 1,
-        "options": {
-            "global": [
-                0,
-                1
-            ],
-            "autos": [
-                0,
-                1
-            ],
-            "receiveMsg": [
-                0,
-                1
-            ],
-            "textMode": [
-                0,
-                1
-            ],
-            "OTA": [
-                0,
-                1
-            ]
-        },
-        "num": 17,
-        "moduleName": "Telegram_v2"
+        "num": 31,
+        "moduleName": "TelegramLT"
     },
     {
         "header": "screens"

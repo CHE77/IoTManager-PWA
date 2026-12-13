@@ -1,7 +1,7 @@
 {
     "iotmSettings": {
-        "name": "ESP16s3_Mcp23017",
-        "apssid": "ESP16s3_Mcp23017",
+        "name": "ESP8266-test",
+        "apssid": "ESP8266-test",
         "appass": "",
         "wifirep_apchanel": 7,
         "wifirep_apip": "192.168.4.1",
@@ -9,8 +9,8 @@
         "wifirep_netmask": "255.255.255.0",
         "wifirep_gateway": "192.168.4.1",
         "wifirep_dns": "192.168.4.1",
-        "routerssid": "mega",
-        "routerpass": "11111111",
+        "routerssid": "StarNet - av.home",
+        "routerpass": "4857544311F641AA",
         "timezone": 2,
         "ntp": "pool.ntp.org",
         "weblogin": "admin",
@@ -32,7 +32,7 @@
     },
     "projectProp": {
         "platformio": {
-            "default_envs": "esp32s3_n16r8",
+            "default_envs": "esp32_4mb",
             "comments_default_envs": "choose from: esp8266_4mb, esp32_4mb, esp32_4mb3f, esp8266_16mb, esp32_16mb, esp32cam_4mb, esp32s2_4mb, esp32s3_16mb, esp32s3_n16r8, esp32c3m_4mb, esp8266_1mb, esp8266_1mb_ota, esp8266_2mb, esp8266_2mb_ota, esp8285_1mb, esp8285_1mb_ota, esp32c6_4mb, esp32c6_8mb, bk7231n, esp32_wifirep, esp32s3_4848S040, esp32_wrover_n16r8",
             "envs": [
                 {
@@ -182,7 +182,7 @@
             },
             {
                 "path": "src/modules/virtual/Loging",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/Loging2",
@@ -202,7 +202,7 @@
             },
             {
                 "path": "src/modules/virtual/Lognew2",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/LogSd",
@@ -226,7 +226,7 @@
             },
             {
                 "path": "src/modules/virtual/Ping",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/RingBuffer",
@@ -300,7 +300,7 @@
             },
             {
                 "path": "src/modules/sensors/AnalogAdc",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/BH_1750",
@@ -376,7 +376,7 @@
             },
             {
                 "path": "src/modules/sensors/ExternalMQTT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/F1031",
@@ -432,7 +432,7 @@
             },
             {
                 "path": "src/modules/sensors/Mhz19",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/ModbusGroup",
@@ -444,7 +444,7 @@
             },
             {
                 "path": "src/modules/sensors/MQgas",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/NoiseAdc",
@@ -504,7 +504,7 @@
             },
             {
                 "path": "src/modules/sensors/SoftRTC",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/sensors/Sonar",
@@ -530,11 +530,11 @@
             },
             {
                 "path": "src/modules/exec/Blink",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/BrokerMQTT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/ButtonIn",
@@ -546,7 +546,7 @@
             },
             {
                 "path": "src/modules/exec/Buzzer",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/EctoControlAdapter",
@@ -586,7 +586,7 @@
             },
             {
                 "path": "src/modules/exec/Mcp23017",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/Mfrc522",
@@ -602,7 +602,7 @@
             },
             {
                 "path": "src/modules/exec/Multitouch",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/MyLo_ra",
@@ -622,7 +622,7 @@
             },
             {
                 "path": "src/modules/exec/Pwm32",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/Pwm8266",
@@ -638,7 +638,7 @@
             },
             {
                 "path": "src/modules/exec/RadioPCM5102",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/SDcard",
@@ -666,11 +666,11 @@
             },
             {
                 "path": "src/modules/exec/TelegramLT",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/Telegram_v2",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/Thermostat",
