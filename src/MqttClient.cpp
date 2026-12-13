@@ -1,5 +1,66 @@
 #include "MqttClient.h"
 #include "classes/IoTDiscovery.h"
+#include <cstring>
+
+// MQTT Extended 0.15.0: metadata only. Do not expose the settings document.
+static bool publishDeviceInfo() {
+    if (!mqtt.connected() || mqttRootDevice.isEmpty()) return false;
+
+    // Filter the settings read so unrelated keys and values do not fill RAM.
+    StaticJsonDocument<64> filter;
+    filter["name"] = true;
+    StaticJsonDocument<256> selected;
+    const auto err = deserializeJson(selected, settingsFlashJson,
+                                     DeserializationOption::Filter(filter));
+    if (err) {
+        SerialPrint("E", F("MQTT"), F("Extended info: name read failed"));
+        return false;
+    }
+    const char* deviceName = selected["name"] | "";
+    // Keep the new protocol bounded on low-memory targets.
+    if (strlen(deviceName) > 96 || chipId.length() > 48) {
+        SerialPrint("E", F("MQTT"), F("Extended info: field too long"));
+        return false;
+    }
+    if (!deviceName[0]) deviceName = chipId.c_str();
+
+#if defined(ESP8266)
+    const char* platform = "ESP8266";
+#elif defined(ESP32)
+    const char* platform = "ESP32";
+#elif defined(LIBRETINY)
+    const char* platform = "LibreTiny";
+#else
+    const char* platform = "unknown";
+#endif
+
+    StaticJsonDocument<256> info;
+    info["id"] = chipId.c_str();
+    info["name"] = deviceName;
+    info["platform"] = platform;
+    info["firmware"] = FIRMWARE_VERSION;
+    info["build"] = FIRMWARE_NAME;
+    info["protocol"] = 1;
+    info.createNestedArray("capabilities").add("info");
+    if (info.overflowed()) return false;
+
+    // Bounded serialization; JSON escaping is performed by ArduinoJson.
+    char payload[384];
+    const size_t expected = measureJson(info);
+    if (expected >= sizeof(payload)) return false;
+    const size_t written = serializeJson(info, payload, sizeof(payload));
+    if (written != expected) return false;
+
+    const String topic = mqttRootDevice + "/info";
+    // Stream the payload without increasing PubSubClient's global buffer.
+    if (!mqtt.beginPublish(topic.c_str(), written, true)) return false;
+    if (mqtt.write(reinterpret_cast<const uint8_t*>(payload), written) != written) {
+        // A partial MQTT packet must not be followed by another packet.
+        espClient.stop();
+        return false;
+    }
+    return mqtt.endPublish();
+}
 
 void mqttInit() {
     mqtt.setCallback(mqttCallback);
@@ -90,7 +151,8 @@ boolean mqttConnect() {
             handleMqttStatus(true);
             //   setLedStatus(LED_OFF);
             mqttSubscribe();
-            res = true;
+            publishDeviceInfo();
+            res = mqtt.connected();
         } else {
             SerialPrint("E", F("MQTT"), "🡆 Could't connect, retry in " + String(MQTT_RECONNECT_INTERVAL / 1000) + "s");
             handleMqttStatus(true);
@@ -194,6 +256,7 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
 
     if (payloadStr.startsWith("HELLO")) {
         SerialPrint("i", F("MQTT"), F("Full update"));
+        publishDeviceInfo();
 
         // публикация всех виджетов
         publishWidgets();
