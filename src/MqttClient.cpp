@@ -4,7 +4,8 @@
 #include <cstring>
 
 // MQTT Extended 0.15.0: metadata only. Do not expose the settings document.
-static bool publishDeviceInfo() {
+static char lastPublishedDeviceName[97] = {};
+static bool publishDeviceInfo(bool force = true) {
     if (!mqtt.connected() || mqttRootDevice.isEmpty()) return false;
 
     // Filter the settings read so unrelated keys and values do not fill RAM.
@@ -24,6 +25,7 @@ static bool publishDeviceInfo() {
         return false;
     }
     if (!deviceName[0]) deviceName = chipId.c_str();
+    if (!force && strcmp(lastPublishedDeviceName, deviceName) == 0) return true;
 
 #if defined(ESP8266)
     const char* platform = "ESP8266";
@@ -64,7 +66,9 @@ static bool publishDeviceInfo() {
         espClient.stop();
         return false;
     }
-    return mqtt.endPublish();
+    const bool ok = mqtt.endPublish();
+    if (ok) memcpy(lastPublishedDeviceName, deviceName, strlen(deviceName) + 1);
+    return ok;
 }
 
 // MQTT Extended 0.15.1: non-retained presence signal.
@@ -148,6 +152,8 @@ void mqttLoop() {
     mqtt.loop();
     if (mqtt.connected() && static_cast<uint32_t>(millis() - heartbeatLastMs) >= HEARTBEAT_INTERVAL_MS) {
         publishHeartbeat();
+        // Refresh metadata only if the active local settings name changed.
+        if (mqtt.connected()) publishDeviceInfo(false);
     }
 }
 
