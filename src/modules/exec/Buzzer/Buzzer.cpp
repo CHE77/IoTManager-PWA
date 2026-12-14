@@ -1,6 +1,22 @@
 #include "Global.h"
 #include "classes/IoTItem.h"
 
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_arduino_version.h>
+#endif
+
+// Classic ESP32 / Arduino core 2.x: bypass the blocking Arduino tone queue.
+// Other targets retain the native tone/noTone backend.
+#if defined(ARDUINO_ARCH_ESP32) && defined(CONFIG_IDF_TARGET_ESP32) && ESP_ARDUINO_VERSION_MAJOR == 2
+#include "esp32-hal-ledc.h"
+#define IOTM_BUZZER_DIRECT_LEDC 1
+#ifndef IOTM_BUZZER_LEDC_CHANNEL
+#define IOTM_BUZZER_LEDC_CHANNEL 6
+#endif
+static_assert(IOTM_BUZZER_LEDC_CHANNEL >= 0 && IOTM_BUZZER_LEDC_CHANNEL < 16,
+              "Invalid Buzzer LEDC channel");
+#endif
+
 
 extern IoTGpio IoTgpio;
 
@@ -23,9 +39,72 @@ private:
 
     int playMode = 0;
 
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+    static constexpr uint8_t soundChannel = IOTM_BUZZER_LEDC_CHANNEL;
+    bool ledcReady = false;
+    bool soundTimed = false;
+    uint32_t soundStarted = 0;
+    uint32_t soundDuration = 0;
+#endif
+
+    void stopSound()
+    {
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+        soundTimed = false;
+        if (ledcReady) ledcWrite(soundChannel, 0);
+#else
+        noTone(_pin);
+#endif
+    }
+
+    void startSound(int frequency, int duration)
+    {
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+        // No queued delays: each new command replaces the previous sound.
+        stopSound();
+        if (frequency <= 0 || duration < 0) return;
+        if (!ledcReady)
+        {
+            if (ledcSetup(soundChannel, frequency, 10) <= 0) return;
+            ledcWrite(soundChannel, 0);
+            ledcAttachPin(_pin, soundChannel);
+            ledcReady = true;
+        }
+        if (ledcWriteTone(soundChannel, frequency) == 0)
+        {
+            stopSound();
+            return;
+        }
+        soundStarted = millis();
+        soundDuration = static_cast<uint32_t>(duration);
+        soundTimed = duration > 0;
+#else
+        tone(_pin, frequency, duration);
+#endif
+    }
+
+    void serviceSound()
+    {
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+        // Unsigned subtraction is safe across millis() rollover.
+        if (soundTimed && static_cast<uint32_t>(millis() - soundStarted) >= soundDuration)
+        {
+            stopSound();
+            if (playMode == 2) playMode = 0;
+        }
+#endif
+    }
+
+    void interruptSound()
+    {
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+        stopSound();
+#endif
+    }
+
     bool firstTone = true;
     int thisTone = 0;
-    int startPlayPrevTone = 0;
+    unsigned long startPlayPrevTone = 0;
     int pauseBetweenTones = 0;
     int toneFrequency = 0;
     int toneDuration = 0;
@@ -37,7 +116,7 @@ private:
     int freqToPlay = 440;
     int prevFreqToPlay = 440;
     float melodyFloat = 1;
-    int startPlayPrevNote = 0;
+    unsigned long startPlayPrevNote = 0;
     int pauseBetweenNotes = 0;
     float intervalC0 = 69;     //
     float prevIntervalC0 = 69; //
@@ -70,6 +149,7 @@ public:
 
     void loop()
     {
+        serviceSound();
 
         switch (playMode)
         {
@@ -87,7 +167,7 @@ public:
             break;
         case 3:
             // for  tones() ...................................
-            if (((millis() - startPlayPrevTone) > pauseBetweenTones))
+            if (firstTone || (millis() - startPlayPrevTone >= static_cast<unsigned long>(pauseBetweenTones)))
             {
                 if (firstTone)
                 {
@@ -111,6 +191,7 @@ public:
                     }
                     else
                     {
+                        interruptSound();
                         playMode = 0;
                         if (_indication)
                         {
@@ -124,7 +205,7 @@ public:
                 toneFrequency = tonesList[thisTone];
                 toneDuration = tonesList[thisTone + 1];
                 //  noTone(_pin); // останавливаем, на всякий случай воспроизведение предыдущей ноты
-                tone(_pin, toneFrequency, toneDuration);
+                startSound(toneFrequency, toneDuration);
                 startPlayPrevTone = millis();
                 pauseBetweenTones = toneDuration * (1 + _pauseBetween);
             }
@@ -132,7 +213,7 @@ public:
 
         case 4:
             // FOR melody ............................................
-            if (((millis() - startPlayPrevNote) > pauseBetweenNotes))
+            if (firstNote || (millis() - startPlayPrevNote >= static_cast<unsigned long>(pauseBetweenNotes)))
             {
                 if (firstNote)
                 {
@@ -155,6 +236,7 @@ public:
                     }
                     else
                     {
+                        interruptSound();
                         playMode = 0;
                         if (_indication)
                         {
@@ -241,7 +323,8 @@ public:
                 if (freqToPlay < 31)
                     freqToPlay = 0;
                 // воспроизведём ноту
-                tone(_pin, freqToPlay, noteDuration);
+                if (noteDuration < 1) noteDuration = 1;
+                startSound(freqToPlay, noteDuration);
                 startPlayPrevNote = millis();
                 if (freqToPlay) // нулевые значения частоты (паузы) не сохраняем
                 {
@@ -265,7 +348,7 @@ public:
 
     void doByInterval()
     {
-        tone(_pin, _freq, _duration);
+        startSound(_freq, _duration);
         //  regEvent(value.valD, "Buzzer");
     }
 
@@ -275,11 +358,16 @@ public:
         if (command == "tone")
         {
             playMode = 2;
-            tone(_pin, param[0].valD, param[1].valD);
+            startSound(param[0].valD, param[1].valD);
             SerialPrint("I", "Sensor Buzzer, tone(), playMode = ", String(playMode), _id);
         }
         else if (command == "tones")
         {
+            if (param.empty() || param.size() % 2 != 0) return {};
+            for (size_t i = 0; i < param.size(); ++i)
+                if (!param[i].isDecimal || param[i].valD < 0 ||
+                    (i % 2 != 0 && param[i].valD < 1)) return {};
+            interruptSound();
             int sizeOfParam = param.size();
             tonesList.clear();
             tonesList.reserve(sizeOfParam);
@@ -299,7 +387,7 @@ public:
         else if (command == "notone")
         {
             playMode = 0;
-            noTone(_pin);
+            stopSound();
             if (_indication)
             {
                 value.valD = 0;
@@ -309,6 +397,7 @@ public:
         }
         else if (command == "melodySetting")
         {
+            if (param.size() < 6) return {};
             if (param[0].isDecimal)
                 _beatLevel = param[0].valD;
             if (param[1].isDecimal)
@@ -326,6 +415,8 @@ public:
         }
         else if (command == "melody")
         {
+            if (param.empty()) return {};
+            interruptSound();
             int sizeOfParam = param.size();
             melodyList.clear();
             melodyList.reserve(sizeOfParam);
@@ -347,6 +438,7 @@ public:
 
     void setValue(const IoTValue &Value, bool genEvent = true)
     {
+        interruptSound();
         value = Value;
         playMode = value.valD;
         regEvent((String)(int)value.valD, "Buzzer", false, genEvent);
@@ -357,7 +449,18 @@ public:
         return (String)(int)value.valD;
     }
 
-    ~Buzzer(){};
+    ~Buzzer()
+    {
+#ifdef IOTM_BUZZER_DIRECT_LEDC
+        stopSound();
+        if (ledcReady)
+        {
+            ledcDetachPin(_pin);
+            pinMode(_pin, OUTPUT);
+            digitalWrite(_pin, LOW);
+        }
+#endif
+    }
 };
 
 void *getAPI_Buzzer(String subtype, String param)
