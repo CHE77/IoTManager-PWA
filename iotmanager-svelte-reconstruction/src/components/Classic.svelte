@@ -4,12 +4,12 @@
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
- import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
+ import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicDeviceName,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
  let client=null,epoch=0,broker='offline',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
  let pending=null,controlTimer=null,controlNotice='',requiresRefresh=false;
- let autoProbe=null,probe=null,nextProbeAt=0;
+ let autoProbe=null,probe=null,nextProbeAt=0,extendedNotice='';
  let profiles=[],profileName='Домашний MQTT',savedName='',profileNotice='',activeScope=null;
  $: savedProfile=profiles.find(p=>p.name===savedName);
  $: aliases=new Map((savedProfile?.devices||[]).map(d=>[d.id,d.name]));
@@ -32,11 +32,11 @@
  $: lastMessage=entry?.lastSeen!=null?new Date(entry.lastSeen).toLocaleTimeString():'';
  $: availability=classicAvailability(entry,broker==='online');
  $: activeOpts=discovery?(selected&&opts?{...opts,id:selected,root:opts.prefix+'/'+selected}:null):opts;
- $: controlIds=ready&&broker==='online'&&!loading&&!pending&&!requiresRefresh?classicControllableIds(activeOpts,data):[];
+ $: controlIds=ready&&broker==='online'&&!loading&&!pending&&!requiresRefresh&&!entry?.needsSync?classicControllableIds(activeOpts,data):[];
  function finishControl(kind,message){clearTimeout(controlTimer);controlTimer=null;pending=null;controlNotice=message;trace('control_result',{kind});if(!['confirmed','sent_action'].includes(kind)){requiresRefresh=true;}}
  function disconnect(){if(pending)finishControl('unknown','Связь прервана. Результат неизвестен; повторной отправки нет.');requiresRefresh=false;epoch++;clearTimeout(timer);clearInterval(autoProbe);timer=null;autoProbe=null;probe=null;const old=client;client=null;old?.end(true);broker='offline';ready=false;loading=false;fleet=classicBrokerLost(fleet);password='';}
  function fail(message){disconnect();error=message;}
- async function connect(){if(client||loading)return;error='';notice='';controlNotice='';loading=true;const e=++epoch;try{
+ async function connect(){if(client||loading)return;error='';notice='';controlNotice='';extendedNotice='';loading=true;const e=++epoch;try{
   opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});const stored=profiles.find(p=>p.name===savedName);fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();selected=discovery?([...fleet.keys()][0]||''):opts.id;if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});const mqtt=await import('mqtt');if(e!==epoch)return;
   const c=client=mqtt.connect(opts.endpoint,{username:activeScope.username||undefined,password:password||undefined,clientId:'iotm-classic-'+crypto.randomUUID(),protocolVersion:4,clean:true,reconnectPeriod:0,connectTimeout:7000,queueQoSZero:false});password='';
   c.on('error',()=>{if(e===epoch)fail('Ошибка MQTT: проверьте адрес, учётные данные и ACL брокера.')});
@@ -63,20 +63,31 @@
      probe.chartStarted.add(key);const charts={...old.data.charts};delete charts[key];fleet=new Map(fleet);fleet.set(event.device,{...old,data:{...old.data,charts}});
     }
    }
-   fleet=reduceClassicFleet(fleet,event);
-   if(classicLivePacket(p)&&fleet.has(event.device)&&sameClassicScope(savedProfile,activeScope)&&!savedProfile?.devices.some(d=>d.id===event.device))rememberDevices([event.device]);
+   const before=fleet.get(event.device);
+   fleet=tickClassicHeartbeat(reduceClassicFleet(fleet,event));
+   const after=fleet.get(event.device);
+   if(p.kind==='heartbeat'&&after!==before&&after?.needsSync&&!probe)nextProbeAt=Math.min(nextProbeAt,Date.now()+1000);
+   if(pending&&pending.device===event.device&&p.kind==='heartbeat'&&before?.heartbeat&&before.heartbeat.session!==after?.heartbeat?.session)finishControl('unknown','MQTT-сессия контроллера изменилась. Результат неизвестен.');
+   if((classicLivePacket(p)||p.kind==='info'||p.kind==='heartbeat')&&fleet.has(event.device)&&sameClassicScope(savedProfile,activeScope)&&!savedProfile?.devices.some(d=>d.id===event.device))rememberDevices([event.device]);
    if(discovery&&!fleet.has(selected)&&fleet.has(event.device))selected=event.device;
    if(pending&&pending.device===event.device){
     if(p.kind==='state'&&p.value==='offline')finishControl('unknown','Контроллер сообщил offline. Результат неизвестен.');
     else if(classicControlObserved(p,pending.value,pending.id,pending.mode)){trace('control_observation',{kind:'mqtt_status'});finishControl('confirmed','Состояние '+pending.id+' подтверждено через MQTT: '+pending.value);}
    }
   });
-  c.on('connect',()=>{if(e!==epoch)return;broker='online';c.subscribe(opts.topics,{qos:0},(err,grants)=>{if(e!==epoch)return;if(err||!grants||grants.length!==opts.topics.length||grants.some(g=>g.qos>=128))return fail('Брокер отклонил подписки. Проверьте ACL.');ready=true;loading=false;refresh();autoProbe=setInterval(()=>{if(Date.now()>=nextProbeAt)refresh(true);},1000);});});
+  c.on('connect',()=>{if(e!==epoch)return;broker='online';c.subscribe(opts.topics,{qos:0},(err,grants)=>{if(e!==epoch)return;if(err||!grants||grants.length!==opts.topics.length||grants.some(g=>g.qos>=128))return fail('Брокер отклонил подписки. Проверьте ACL.');const start=()=>{if(e!==epoch)return;ready=true;loading=false;refresh();autoProbe=setInterval(()=>{
+   fleet=tickClassicHeartbeat(fleet);
+   if(pending&&['suspect','stale','offline'].includes(fleet.get(pending.device)?.data.state))finishControl('unknown','Связь с контроллером потеряна. Результат неизвестен.');
+   if(Date.now()>=nextProbeAt&&classicNeedsProbe(fleet))refresh(true);
+  },1000);};
+  // Optional Extended subscription: a legacy ACL must not prevent Classic use.
+  c.subscribe(opts.extendedTopics,{qos:0},(err2,g)=>{if(e!==epoch)return;if(err2||!g||g.length!==opts.extendedTopics.length||g.some(x=>x.qos>=128))extendedNotice='Extended: подписки недоступны. Используется Classic.';start();});});});
  }catch(e2){if(e===epoch)fail(e2.message||'Ошибка подключения');}}
  function refresh(automatic=false){
   if(!ready||!client?.connected||loading||pending)return;
   if(!automatic){requiresRefresh=false;controlNotice='';}
   clearTimeout(timer);error='';loading=true;
+  fleet=beginClassicProbe(fleet);
   const round={startedAt:Date.now(),responded:new Set(),layoutStarted:new Set(),chartStarted:new Set()};probe=round;nextProbeAt=round.startedAt+CLASSIC_PROBE_INTERVAL;
   const e=epoch;notice=automatic?'Проверка связи (HELLO)…':'Запрос HELLO отправляется…';
   function failed(){if(e!==epoch||probe!==round)return;clearTimeout(timer);probe=null;loading=false;error='Не удалось отправить HELLO. Доступность не проверена.';fleet=classicBrokerLost(fleet);}
@@ -85,7 +96,8 @@
  }
  function control(id,value){
   if(!ready||!client?.connected||loading||pending||requiresRefresh)return;
-  const liveData=fleet.get(activeOpts?.id)?.data;
+  const activeEntry=fleet.get(activeOpts?.id);if(activeEntry?.needsSync)return;
+  const liveData=activeEntry?.data;
   let cmd;try{cmd=classicControlCommand(activeOpts,liveData,id,value)}catch(e){controlNotice=e.message;return}
   const e=epoch,c=client,request={value,id,device:activeOpts.id,mode:classicControlMode(activeOpts,liveData,id)};pending=request;controlNotice='Команда отправляется; ожидается свежее состояние…';
   controlTimer=setTimeout(()=>{if(e===epoch&&pending===request)finishControl('timeout','Нет подтверждения MQTT. Результат неизвестен. Обновите данные (HELLO) перед новой командой.');},6000);
@@ -95,7 +107,7 @@
  function selectDevice(next){if(pending||next===selected)return;controlNotice='';selected=next;}
  onDestroy(disconnect);
 </script>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.14.7</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.1</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -111,21 +123,21 @@
 <label class="setting-row">Пароль<input type="password" bind:value={password} disabled={!!client||loading} autocomplete="current-password"/></label>
 <button disabled={!!client||loading}>Подключить</button> <button type="button" disabled={!client&&!loading} on:click={disconnect}>Отключить</button> <button type="button" disabled={!ready||loading||!!pending} on:click={()=>refresh()}>Обновить (HELLO)</button>
 </form><p class="hint">Для удалённого брокера необходим WSS. Адрес, пользователь и список устройств сохраняются только в этом браузере. Пароль не сохраняется; при новом подключении его нужно ввести снова. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
-{#if error}<p class="error">{error}</p>{/if}{#if notice}<p class="notice">{notice}</p>{/if}
-<p>Контроллер: {discovery?((profileMatches&&aliases.get(selected))||selected||'—')+' · ':((profileMatches&&aliases.get(id))||id)+' · '}{availability} · Виджетов: {data.layout.length} · Значений: {Object.keys(data.values).length} · Последнее сообщение: {lastMessage||'—'}</p><p class="hint">Автопроверка HELLO каждые 60 секунд, окно ответа 5 секунд. Во время проверки команды временно недоступны. Offline от LWT отличается от отсутствия ответа. Статус брокера не является статусом контроллера. Устаревшие retained-значения виджетов игнорируются. История графиков принимается при HELLO и последующих публикациях. Запись конфигурации через Classic отключена.</p></Panel>
+{#if error}<p class="error">{error}</p>{/if}{#if extendedNotice}<p class="notice">{extendedNotice}</p>{/if}{#if notice}<p class="notice">{notice}</p>{/if}
+<p>Контроллер: {classicDeviceName(entry,profileMatches&&aliases.get(currentDevice),currentDevice)} · {availability} · Виджетов: {data.layout.length} · Значений: {Object.keys(data.values).length} · Последнее сообщение: {lastMessage||'—'}</p><p class="hint">Heartbeat каждые 15 секунд: задержка от 35 с, нет связи от 50 с. Для старых устройств остаётся HELLO каждые 60 с (окно 5 с). Если все известные устройства присылают heartbeat, периодический HELLO не нужен. Ручной HELLO обновляет виджеты и историю; во время запроса команды временно недоступны. Offline от LWT отличается от отсутствия ответа. Статус брокера не является статусом контроллера. Устаревшие retained-значения виджетов игнорируются. История графиков принимается при HELLO и последующих публикациях. Запись конфигурации через Classic отключена.</p></Panel>
 {#if discovery}
 <Panel title="Обнаруженные контроллеры">
 <p>В списке: {fleet.size} (сохранённые и обнаруженные). Сохранённые устройства не считаются доступными до свежего ответа. Видимость новых устройств определяется ACL.</p>
 {#each [...fleet.entries()].sort(([a],[b])=>a.localeCompare(b)) as [device,entry] (device)}
-<button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}>{(profileMatches&&aliases.get(device))||device}{device===selected?' · выбран':''}</button>
-<span> · {profileMatches&&aliases.get(device)?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
-{#if profileMatches&&savedProfile?.devices.some(d=>d.id===device)}<label> Имя <input aria-label={'Имя '+device} value={aliases.get(device)||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label> <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
+<button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}>{classicDeviceName(entry,profileMatches&&aliases.get(device),device)}{device===selected?' · выбран':''}</button>
+<span> · {entry.info?.name||(profileMatches&&aliases.get(device))?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
+{#if profileMatches&&savedProfile?.devices.some(d=>d.id===device)}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={aliases.get(device)||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label> <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
 {/each}
 {#if !fleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
 </Panel>
 {/if}
 {#if data.layout.length}
-<Panel title="Управление MQTT">{#if !discovery&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Имя контроллера <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
+<Panel title="Управление MQTT">{#if !discovery&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
 {#if controlNotice}<p class="notice" role="status">{controlNotice}</p>{/if}
 </Panel>
 {#if data.layout.some(w=>w.widget==='chart')}<Panel title="История графиков"><p class="hint">Точек в памяти: {chartView.count}. {chartView.truncated?'Старые точки обрезаны по лимиту. ':''}Данные получены от контроллера, полнота истории не гарантирована. {availability}. История не сохраняется при закрытии страницы. Выбор даты графика пока отключён.</p></Panel>{/if}

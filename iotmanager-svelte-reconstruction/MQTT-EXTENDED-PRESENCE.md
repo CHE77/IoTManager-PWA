@@ -1,0 +1,8 @@
+# MQTT Extended presence (client 0.15.1)
+Firmware branch feature/mqtt-extended, commit 9d8b56a5f5be185d31ddca75034f2d04e1ee0a0f. Client base v0.14.7 (c2f9580).
+
+- Metadata: retained /info, protocol 1; name from firmware overrides local alias. Metadata never proves liveness. No name write yet.
+- Heartbeat: non-retained /heartbeat, session (non-cryptographic), seq, uptime, optional heap. Reject malformed or retained heartbeat; ignore duplicate/backward sequence within a session. 35 s suspect (control blocked); 50 s stale (values cleared). LWT offline takes precedence over live legacy status for a heartbeat device. Session change/recovery invalidates previous values and schedules HELLO. No automatic command retry.
+- Optional read-only subscriptions are separate from mandatory Classic subscriptions. Classic fallback retains 60 s global HELLO. All-known-heartbeat fleets stop periodic HELLO; initial/manual HELLO, recovery and mixed fleet HELLO remain. New silent legacy devices require manual discovery in heartbeat-only fleet. Manual HELLO reloads history. No completeness guarantee; if recovery HELLO does not yield fresh widget values use manual HELLO. Browser timers can be throttled.
+- Broker ACL must explicitly allow /<prefix>/<id>/info and /<prefix>/<id>/heartbeat for each authorized controller; no additional write permissions. Existing Classic topics remain unchanged. No RPC/remote rename implemented.
+- Tests: 186 node tests passed (174 previous + 12 presence tests). Full Vite build and real hardware checks pending.

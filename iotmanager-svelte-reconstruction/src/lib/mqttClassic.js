@@ -6,13 +6,26 @@ export function classicOptions(url,prefix,id){
  const endpoint=mqttEndpoint(url.trim());
  if(new URL(endpoint).search||!/^\/[A-Za-z0-9_-]{1,100}$/.test(prefix)||!segment(id))throw Error('Укажите префикс вида /IoTmanager и точный ID устройства.');
  const root=prefix+'/'+id;
- return {endpoint,prefix,id,root,topics:[root+'/config',root+'/+/status',root+'/state']};
+ return {endpoint,prefix,id,root,topics:[root+'/config',root+'/+/status',root+'/state'],extendedTopics:[root+'/info',root+'/heartbeat']};
 }
 export function classicPacket(opts,topic,payload,retained=false){
  if(typeof topic!=='string'||!topic.startsWith(opts.root+'/')||payload.length>CLASSIC_CHART_BYTES)return null;
  const tail=topic.slice(opts.root.length+1);let data;try{data=JSON.parse(String(payload))}catch{return null}
  if(!data||typeof data!=='object'||Array.isArray(data))return null;
  if(tail==='state')return typeof data.status==='string'?{kind:'state',value:data.status,retained}:null;
+ if(tail==='info'){
+  if(payload.length>1024||data.id!==opts.root.split('/').pop()||typeof data.name!=='string'||new TextEncoder().encode(data.name).length>96||!data.name||data.protocol!==1||!Array.isArray(data.capabilities)||data.capabilities.length>16||!data.capabilities.includes('info'))return null;
+  const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat'].includes(x))};
+  for(const k of ['platform','build'])if(typeof data[k]==='string'&&data[k].length<=80)value[k]=data[k];
+  if(Number.isSafeInteger(data.firmware)&&data.firmware>=0)value.firmware=data.firmware;
+  return {kind:'info',value,retained};
+ }
+ if(tail==='heartbeat'){
+  const uint=v=>Number.isInteger(v)&&v>=0&&v<=0xffffffff;
+  if(retained||payload.length>512||!uint(data.session)||!data.session||!uint(data.seq)||!uint(data.uptime)||('heap' in data&&!uint(data.heap)))return null;
+  const value={session:data.session,seq:data.seq,uptime:data.uptime};if('heap' in data)value.heap=data.heap;
+  return {kind:'heartbeat',value,retained:false};
+ }
  if(retained)return null; // layout/status must be observed in the current session
  if(tail==='config'){
   if(payload.length>262144)return null;
@@ -128,7 +141,7 @@ export function classicControlObserved(p,expected,id=CLASSIC_TEST_BUTTON,mode='t
 // Discovery is scoped to one prefix; the broker ACL determines visible devices.
 export function classicDiscoveryOptions(url,prefix){
  const o=classicOptions(url,prefix,'discovery');
- return {...o,id:null,root:null,topics:[prefix+'/+/config',prefix+'/+/+/status',prefix+'/+/state']};
+ return {...o,id:null,root:null,topics:[prefix+'/+/config',prefix+'/+/+/status',prefix+'/+/state'],extendedTopics:[prefix+'/+/info',prefix+'/+/heartbeat']};
 }
 export function classicDiscoveryPacket(opts,topic,payload,retained=false){
  if(typeof topic!=='string'||!topic.startsWith(opts.prefix+'/'))return null;
@@ -143,10 +156,26 @@ export function reduceClassicFleet(fleet,event,now=Date.now()){
  const {device,packet}=event;
  if(!segment(device)||!packet||(!fleet.has(device)&&fleet.size>=100))return fleet;
  const old=fleet.get(device)||{data:emptyClassic(),lastSeen:null};
- const data=reduceClassic(old.data,packet);
+ if(packet.kind==='info'){
+  const next=new Map(fleet);next.set(device,{...old,info:packet.value});return next;
+ }
+ if(packet.kind==='heartbeat'){
+  const h=packet.value,prior=old.heartbeat;
+  // MQTT is ordered per publisher/topic; ignore duplicate or older sequence in same session.
+  if(prior&&prior.session===h.session&&((h.seq-prior.seq)>>>0)>=0x80000000)return fleet;
+  if(prior&&prior.session===h.session&&h.seq===prior.seq)return fleet;
+  const reset=!!prior&&prior.session!==h.session||['offline','stale','broker_lost'].includes(old.data.state);
+  const data={...old.data,state:'observed',received:true,...(reset?{values:Object.create(null)}:{})};
+  const next=new Map(fleet);next.set(device,{...old,data,heartbeat:h,heartbeatAt:now,lastSeen:now,needsSync:!!old.needsSync||reset||(!prior&&!old.data.layout.length)});return next;
+ }
+ // A retained LWT can precede or follow retained metadata on subscribe; do not
+ // let it overwrite a heartbeat already seen live in this connection.
+ if(packet.kind==='state'&&packet.retained&&old.heartbeatAt!=null)return fleet;
+ let data=reduceClassic(old.data,packet);
+ if(old.heartbeat&&classicLivePacket(packet)&&['offline','suspect','stale'].includes(old.data.state))data={...data,state:old.data.state};
  if(packet.kind==='chart'&&data===old.data)return fleet;
  const next=new Map(fleet);
- next.set(device,{data,lastSeen:classicLivePacket(packet)?now:old.lastSeen});
+ next.set(device,{...old,data,lastSeen:classicLivePacket(packet)?now:old.lastSeen});
  if(packet.kind==='chart')return boundClassicChartFleet(next,device,packet.value.topic);
  return next;
 }
@@ -159,21 +188,38 @@ export function classicLivePacket(packet){return !!packet&&!packet.retained&&['w
 export function finishClassicProbe(fleet,startedAt,responded=null){
  const next=new Map(fleet);
  for(const [id,entry] of fleet){
-  if(entry.data.state==='offline')continue;
+  if(entry.data.state==='offline'||entry.heartbeat)continue;
   const live=responded?responded.has(id):entry.lastSeen!==null&&entry.lastSeen>=startedAt;
   if(!live)next.set(id,{...entry,data:{...entry.data,state:'stale',values:Object.create(null)}});
  }
  return next;
 }
+export const HEARTBEAT_SUSPECT_MS=35000,HEARTBEAT_STALE_MS=50000;
+export function tickClassicHeartbeat(fleet,now=Date.now()){
+ let next=fleet;
+ for(const [id,e] of fleet){
+  if(e.heartbeatAt==null||['offline','broker_lost'].includes(e.data.state))continue;
+  const elapsed=now-e.heartbeatAt;
+  const state=elapsed>=HEARTBEAT_STALE_MS?'stale':elapsed>=HEARTBEAT_SUSPECT_MS?'suspect':e.data.state;
+  if(state===e.data.state)continue;
+  if(next===fleet)next=new Map(fleet);
+  next.set(id,{...e,data:{...e.data,state,...(state==='stale'?{values:Object.create(null)}:{})}});
+ }
+ return next;
+}
+export function classicNeedsProbe(fleet){return !fleet.size||[...fleet.values()].some(e=>!e.heartbeat||e.needsSync);}
+export function beginClassicProbe(fleet){return new Map([...fleet].map(([id,e])=>[id,{...e,needsSync:false}]));}
+export function classicDeviceName(entry,alias,id){return entry?.info?.name||alias||id||'—';}
 export function classicBrokerLost(fleet){
  return new Map([...fleet].map(([id,entry])=>[id,{...entry,data:{...entry.data,state:'broker_lost',values:Object.create(null)}}]));
 }
 export function classicAvailability(entry,brokerOnline){
  if(!brokerOnline)return 'Брокер недоступен';
  switch(entry?.data.state){
-  case 'observed':return 'На связи · свежие данные';
+  case 'observed':return entry.heartbeat?'На связи · heartbeat':'На связи · свежие данные';
+  case 'suspect':return 'Heartbeat задерживается';
   case 'offline':return 'Offline · сообщение LWT/state';
-  case 'stale':return 'Нет ответа на HELLO';
+  case 'stale':return entry.heartbeat?'Нет heartbeat':'Нет ответа на HELLO';
   default:return 'Ожидание свежих данных';
  }
 }
