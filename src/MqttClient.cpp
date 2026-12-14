@@ -41,7 +41,9 @@ static bool publishDeviceInfo() {
     info["firmware"] = FIRMWARE_VERSION;
     info["build"] = FIRMWARE_NAME;
     info["protocol"] = 1;
-    info.createNestedArray("capabilities").add("info");
+    JsonArray capabilities = info.createNestedArray("capabilities");
+    capabilities.add("info");
+    capabilities.add("heartbeat");
     if (info.overflowed()) return false;
 
     // Bounded serialization; JSON escaping is performed by ArduinoJson.
@@ -60,6 +62,50 @@ static bool publishDeviceInfo() {
         return false;
     }
     return mqtt.endPublish();
+}
+
+// MQTT Extended 0.15.1: non-retained presence signal.
+static constexpr uint32_t HEARTBEAT_INTERVAL_MS = 15000;
+static uint32_t heartbeatLastMs = 0;
+static uint32_t heartbeatSeq = 0;
+static uint32_t heartbeatSession = 0;
+static uint32_t heartbeatConnectionCount = 0;
+
+static void publishHeartbeat() {
+    heartbeatLastMs = millis();
+    if (!mqtt.connected() || mqttRootDevice.isEmpty()) return;
+    StaticJsonDocument<192> doc;
+    doc["session"] = heartbeatSession;
+    doc["seq"] = ++heartbeatSeq;
+    doc["uptime"] = heartbeatLastMs / 1000UL;
+#if defined(ESP8266) || defined(ESP32)
+    doc["heap"] = ESP.getFreeHeap();
+#endif
+    char payload[160];
+    const size_t expected = measureJson(doc);
+    if (doc.overflowed() || expected >= sizeof(payload)) return;
+    const size_t n = serializeJson(doc, payload, sizeof(payload));
+    if (n != expected) return;
+    const String topic = mqttRootDevice + "/heartbeat";
+    if (!mqtt.beginPublish(topic.c_str(), n, false)) return;
+    if (mqtt.write(reinterpret_cast<const uint8_t*>(payload), n) != n) {
+        espClient.stop();
+        return;
+    }
+    mqtt.endPublish();
+}
+
+static void startHeartbeatSession() {
+    // Non-security discriminator; never use as an RPC nonce.
+    const uint32_t previous = heartbeatSession;
+    heartbeatSession = static_cast<uint32_t>(random(1L, 2147483647L))
+                     ^ micros() ^ ++heartbeatConnectionCount;
+    if (!heartbeatSession || heartbeatSession == previous) {
+        heartbeatSession = previous + 1U;
+        if (!heartbeatSession) heartbeatSession = 1U;
+    }
+    heartbeatSeq = 0;
+    publishHeartbeat();
 }
 
 void mqttInit() {
@@ -97,6 +143,9 @@ void mqttLoop() {
         return;
     }
     mqtt.loop();
+    if (mqtt.connected() && static_cast<uint32_t>(millis() - heartbeatLastMs) >= HEARTBEAT_INTERVAL_MS) {
+        publishHeartbeat();
+    }
 }
 
 boolean mqttConnect() {
@@ -152,6 +201,7 @@ boolean mqttConnect() {
             //   setLedStatus(LED_OFF);
             mqttSubscribe();
             publishDeviceInfo();
+            if (mqtt.connected()) startHeartbeatSession();
             res = mqtt.connected();
         } else {
             SerialPrint("E", F("MQTT"), "🡆 Could't connect, retry in " + String(MQTT_RECONNECT_INTERVAL / 1000) + "s");
