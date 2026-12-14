@@ -107,7 +107,7 @@
  function selectDevice(next){if(pending||next===selected)return;controlNotice='';selected=next;}
  onDestroy(disconnect);
 </script>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.1</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-alpha.1</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -131,15 +131,40 @@
 {#each [...fleet.entries()].sort(([a],[b])=>a.localeCompare(b)) as [device,entry] (device)}
 <button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}>{classicDeviceName(entry,profileMatches&&aliases.get(device),device)}{device===selected?' · выбран':''}</button>
 <span> · {entry.info?.name||(profileMatches&&aliases.get(device))?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
-{#if profileMatches&&savedProfile?.devices.some(d=>d.id===device)}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={aliases.get(device)||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label> <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
+{#if !entry.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===device)}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={aliases.get(device)||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label>{/if}{#if profileMatches&&savedProfile?.devices.some(d=>d.id===device)} <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
 {/each}
 {#if !fleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
 </Panel>
 {/if}
+{#if entry}
+<Panel title="Сведения о контроллере">
+<dl class="device-info">
+ <dt>Название устройства</dt><dd>{classicDeviceName(entry,profileMatches&&aliases.get(currentDevice),currentDevice)}</dd>
+ <dt>ID</dt><dd>{currentDevice}</dd>
+ <dt>Состояние</dt><dd>{availability}</dd>
+ <dt>Платформа</dt><dd>{entry.info?.platform||'—'}</dd>
+ <dt>Профиль сборки</dt><dd>{entry.info?.build||'—'}</dd>
+ <dt>IoTManager</dt><dd>{entry.info?.firmware??'—'}</dd>
+ <dt>MQTT Extended</dt><dd>{entry.info?.extendedVersion||'—'}</dd>
+ <dt>Git-ревизия</dt><dd>{entry.info?.gitRevision||'—'}</dd>
+ <dt>Возможности</dt><dd>{entry.info?.capabilities.join(', ')||'Classic'}</dd>
+ <dt>Последний heartbeat</dt><dd>{entry.heartbeatAt!=null?new Date(entry.heartbeatAt).toLocaleString():'—'}</dd>
+ <dt>Свободная RAM (последний heartbeat)</dt><dd>{entry.heartbeat?.heap!=null?entry.heartbeat.heap.toLocaleString()+' байт':'—'}</dd>
+ <dt>Uptime (последний heartbeat)</dt><dd>{entry.heartbeat?.uptime!=null?entry.heartbeat.uptime.toLocaleString()+' сек.':'—'}</dd>
+</dl>
+<p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Название из прошивки имеет приоритет над локальным псевдонимом. Удалённая запись пока отключена.</p>
+</Panel>
+{/if}
 {#if data.layout.length}
-<Panel title="Управление MQTT">{#if !discovery&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
+<Panel title="Управление MQTT">{#if !discovery&&!entry?.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
 {#if controlNotice}<p class="notice" role="status">{controlNotice}</p>{/if}
 </Panel>
 {#if data.layout.some(w=>w.widget==='chart')}<Panel title="История графиков"><p class="hint">Точек в памяти: {chartView.count}. {chartView.truncated?'Старые точки обрезаны по лимиту. ':''}Данные получены от контроллера, полнота истории не гарантирована. {availability}. История не сохраняется при закрытии страницы. Выбор даты графика пока отключён.</p></Panel>{/if}
 <Dashboard layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
 </main>
+
+<style>
+.device-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.35rem 1rem;margin:.5rem 0;}
+.device-info dt{font-weight:500;overflow-wrap:anywhere;}
+.device-info dd{margin:0;overflow-wrap:anywhere;}
+</style>

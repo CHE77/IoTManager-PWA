@@ -20,3 +20,15 @@ test('live LWT takes precedence; retained stale LWT after live heartbeat is igno
 test('heartbeat recovery after stale requires fresh values, not stale unsolicited status',()=>{let f=add(live(),'heartbeat',hb);f=tickClassicHeartbeat(f,50100);f=add(f,'vbtn34/status',{status:'0'},51000);assert.equal(f.get('ESP1').data.state,'stale');f=add(f,'heartbeat',{...hb,seq:2},52000);assert.equal(f.get('ESP1').needsSync,true);assert.equal(classicControlAllowed(opts,f.get('ESP1').data),false);});
 test('periodic HELLO remains for mixed fleet and does not mark heartbeat device stale',()=>{let f=add(live(),'heartbeat',hb);assert.equal(classicNeedsProbe(f),false);f=add(f,'x/status',{status:'1'},120,false,'ESP2');assert.equal(classicNeedsProbe(f),true);f=finishClassicProbe(f,1000,new Set());assert.equal(f.get('ESP1').data.state,'observed');assert.equal(f.get('ESP2').data.state,'stale');});
 test('broker loss is independent of heartbeat and blocks control',()=>{let f=add(live(),'heartbeat',hb);f=classicBrokerLost(f);assert.equal(tickClassicHeartbeat(f,100000).get('ESP1').data.state,'broker_lost');assert.equal(classicControlAllowed(opts,f.get('ESP1').data),false);});
+
+test('build metadata is optional and constrained',()=>{
+ const value=pkt('info',{...info,extendedVersion:'0.15.2-alpha.1',gitRevision:'2451e0a3aa1e-dirty'},true).packet.value;
+ assert.equal(value.extendedVersion,'0.15.2-alpha.1');assert.equal(value.gitRevision,'2451e0a3aa1e-dirty');
+ const bad=pkt('info',{...info,extendedVersion:'<bad>',gitRevision:'untrusted'},true).packet.value;
+ assert.equal(bad.extendedVersion,undefined);assert.equal(bad.gitRevision,undefined);
+ assert.equal(pkt('info',info,true).packet.value.extendedVersion,undefined);
+});
+test('metadata name update preserves heartbeat and widget values',()=>{
+ let f=add(live(),'heartbeat',hb,100);f=add(f,'info',info,110,true);f=add(f,'info',{...info,name:'Новое имя'},120);
+ const e=f.get('ESP1');assert.equal(classicDeviceName(e,'alias','ESP1'),'Новое имя');assert.equal(e.heartbeatAt,100);assert.equal(e.data.values.vbtn34,'0');assert.equal(e.lastSeen,100);
+});

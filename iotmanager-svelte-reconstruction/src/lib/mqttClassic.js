@@ -18,6 +18,8 @@ export function classicPacket(opts,topic,payload,retained=false){
   const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat'].includes(x))};
   for(const k of ['platform','build'])if(typeof data[k]==='string'&&data[k].length<=80)value[k]=data[k];
   if(Number.isSafeInteger(data.firmware)&&data.firmware>=0)value.firmware=data.firmware;
+  if(typeof data.extendedVersion==='string'&&data.extendedVersion.length<=48&&/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(data.extendedVersion))value.extendedVersion=data.extendedVersion;
+  if(typeof data.gitRevision==='string'&&/^(?:unknown|[0-9a-f]{7,40}(?:-dirty)?)$/.test(data.gitRevision))value.gitRevision=data.gitRevision;
   return {kind:'info',value,retained};
  }
  if(tail==='heartbeat'){
