@@ -1,4 +1,5 @@
 #include "MqttClient.h"
+#include "MqttExtendedVersion.h"
 #include "classes/IoTDiscovery.h"
 #include <cstring>
 
@@ -34,20 +35,22 @@ static bool publishDeviceInfo() {
     const char* platform = "unknown";
 #endif
 
-    StaticJsonDocument<256> info;
+    StaticJsonDocument<320> info;
     info["id"] = chipId.c_str();
     info["name"] = deviceName;
     info["platform"] = platform;
     info["firmware"] = FIRMWARE_VERSION;
     info["build"] = FIRMWARE_NAME;
     info["protocol"] = 1;
+    info["extendedVersion"] = MQTT_EXTENDED_VERSION;
+    info["gitRevision"] = IOTM_GIT_REVISION;
     JsonArray capabilities = info.createNestedArray("capabilities");
     capabilities.add("info");
     capabilities.add("heartbeat");
     if (info.overflowed()) return false;
 
     // Bounded serialization; JSON escaping is performed by ArduinoJson.
-    char payload[384];
+    char payload[512];
     const size_t expected = measureJson(info);
     if (expected >= sizeof(payload)) return false;
     const size_t written = serializeJson(info, payload, sizeof(payload));

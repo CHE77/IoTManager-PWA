@@ -1,3 +1,4 @@
+#include "MqttExtendedVersion.h"
 #include "Main.h"
 #include <time.h>
 #include "classes/IoTDB.h"
@@ -122,6 +123,8 @@ void setup() {
     Serial.println(F("------------------------"));
     Serial.println("FIRMWARE NAME     " + String(FIRMWARE_NAME));
     Serial.println("FIRMWARE VERSION  " + String(FIRMWARE_VERSION));
+    Serial.println("MQTT EXTENDED     " + String(MQTT_EXTENDED_VERSION));
+    Serial.println("GIT REVISION      " + String(IOTM_GIT_REVISION));
     Serial.println("WEB VERSION       " + getWebVersion());
     const String buildTime = String(BUILD_DAY) + "." + String(BUILD_MONTH) + "." + String(BUILD_YEAR) + " " + String(BUILD_HOUR) + ":" + String(BUILD_MIN) + ":" + String(BUILD_SEC);
     Serial.println("BUILD TIME        " + buildTime);
