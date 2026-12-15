@@ -1,5 +1,11 @@
 #include "MqttExtendedVersion.h"
 #include "Main.h"
+#if (defined(esp8266_4mb) || defined(esp32_4mb)) && !defined(IOTM_RPC_CRYPTO_SELFTEST)
+#define IOTM_RPC_CRYPTO_SELFTEST 1
+#endif
+#if defined(IOTM_RPC_CRYPTO_SELFTEST) && IOTM_RPC_CRYPTO_SELFTEST && (defined(ESP8266) || defined(ESP32))
+#include "RpcCryptoSelfTest.h"
+#endif
 #include <time.h>
 #include "classes/IoTDB.h"
 #include "utils/Statistic.h"
@@ -135,6 +141,11 @@ void setup() {
     setChipId();
 
     verifyFirmware();
+
+#if defined(IOTM_RPC_CRYPTO_SELFTEST) && IOTM_RPC_CRYPTO_SELFTEST && (defined(ESP8266) || defined(ESP32))
+    // One-time diagnostic, before loading user configuration. No RPC is enabled.
+    iotm_rpc_selftest::run();
+#endif
 
     // синхронизация глобальных переменных с flash
     globalVarsSync();
