@@ -298,7 +298,6 @@ void connectToSTA(const char *ssid, const char *pass)
   if (isNetworkActive())
     return;
   SerialPrint("i", "WIFI", "Connecting to ... " + String(ssid));
-  // SerialPrint("i", "WIFI", "pass connect: " + _passwordList[i]);
   WiFi.begin(ssid, pass);
 #if defined(ESP32)
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
@@ -360,7 +359,6 @@ void routerConnect()
   jsonWriteStr(settingsFlashJson, "ip", WiFi.softAPIP().toString());
   SerialPrint("i", "WIFI", "AP SSID: " + WiFi.softAPSSID());
   SerialPrint("i", "WIFI", "AP IP: " + WiFi.softAPIP().toString());
-  SerialPrint("i", "WIFI", "AP pass: " + _passwordAP);
 
   String s_staip = "";
   bool static_ip = jsonRead(settingsFlashJson, "wifirep_staip", s_staip);
@@ -426,17 +424,11 @@ void routerConnect()
     WiFi.setOutputPower(20.5);
 #endif
     String _ssid;
-    String _password;
     for (int8_t i = 0; i < _ssidList.size(); i++)
     {
       _ssid = _ssid + _ssidList[i] + "; ";
     }
-    for (int8_t i = 0; i < _passwordList.size(); i++)
-    {
-      _password = _password + _passwordList[i] + "; ";
-    }
     SerialPrint("i", "WIFI", "ssid list: " + _ssid);
-    SerialPrint("i", "WIFI", "pass list: " + _password);
   }
   for (size_t i = 0; i < _ssidList.size(); i++)
   {
@@ -445,7 +437,6 @@ void routerConnect()
       break;
     WiFi.begin(_ssidList[i].c_str(), _passwordList[i].c_str());
     SerialPrint("i", "WIFI", "ssid connect: " + _ssidList[i]);
-    SerialPrint("i", "WIFI", "pass connect: " + _passwordList[i]);
     while (--triesOne && WiFi.status() != WL_CONNECTED)
     {
 //            SerialPrint("i", "WIFI", ": " + String((int)WiFi.status()));

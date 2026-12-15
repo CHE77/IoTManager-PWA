@@ -1,7 +1,7 @@
 #include "MqttExtendedVersion.h"
 #include "Main.h"
-#if (defined(esp8266_4mb) || defined(esp32_4mb)) && !defined(IOTM_RPC_CRYPTO_SELFTEST)
-#define IOTM_RPC_CRYPTO_SELFTEST 1
+#ifndef IOTM_RPC_CRYPTO_SELFTEST
+#define IOTM_RPC_CRYPTO_SELFTEST 0
 #endif
 #if defined(IOTM_RPC_CRYPTO_SELFTEST) && IOTM_RPC_CRYPTO_SELFTEST && (defined(ESP8266) || defined(ESP32))
 #include "RpcCryptoSelfTest.h"

@@ -224,7 +224,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 #ifdef WIFI_ASYNC                
                 settingsFlashJson = readFile(F("settings.json"), 4096);
                 settingsFlashJson.replace("\r\n", "");
-                Serial.println(settingsFlashJson);
+                // Never log settingsFlashJson: it contains credentials.
                 WiFiUtilsItit();
 #endif                
             }
