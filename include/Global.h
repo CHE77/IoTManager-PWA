@@ -28,6 +28,8 @@
 #include <ESP8266httpUpdate.h>
 #endif
 
+#include "MqttTransport.h"
+
 #ifdef ASYNC_WEB_SERVER
 #include <ESPAsyncWebServer.h>
 #include "AsyncWebServer.h"
@@ -76,7 +78,7 @@ extern IoTDiscovery* HOMEdDiscovery;
 
 
 extern TickerScheduler ts;
-extern WiFiClient espClient;
+extern MqttTransport espClient;
 extern PubSubClient mqtt;
 
 #ifdef ASYNC_WEB_SERVER

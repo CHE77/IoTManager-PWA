@@ -11,7 +11,7 @@ CPP = (
     'rpc_access_policy', 'rpc_session_lease', 'rpc_storage_layout',
     'rpc_storage_record', 'rpc_storage_fixture', 'rpc_enrollment_record',
     'rpc_name_validation', 'rpc_rename_transaction', 'rpc_settings_commit',
-    'rpc_key_proof', 'rpc_session_keys',
+    'rpc_key_proof', 'rpc_session_keys', 'rpc_mqtt_tls_policy',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys'}

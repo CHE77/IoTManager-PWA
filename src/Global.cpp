@@ -6,7 +6,7 @@
 
 // TickerScheduler ts(END + 1); // зачем на 1 больше?
 TickerScheduler ts(END);
-WiFiClient espClient;
+MqttTransport espClient;
 PubSubClient mqtt(espClient);
 
 #ifdef ASYNC_WEB_SERVER

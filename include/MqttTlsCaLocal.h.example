@@ -1,0 +1,12 @@
+#pragma once
+// Copy to include/MqttTlsCaLocal.h and configure locally.
+// Only a PUBLIC CA certificate belongs here, never the CA private key.
+// Match the broker DNS name to the certificate SAN and the local MQTT settings.
+#error "Configure the actual broker DNS name, port and public CA PEM before use"
+static constexpr char IOTM_MQTT_TLS_HOST[] = "broker.example.test";
+static constexpr uint16_t IOTM_MQTT_TLS_PORT = 8883;
+static const char IOTM_MQTT_CA_PEM[] = R"PEM(
+-----BEGIN CERTIFICATE-----
+REPLACE_WITH_PUBLIC_CA_CERTIFICATE
+-----END CERTIFICATE-----
+)PEM";

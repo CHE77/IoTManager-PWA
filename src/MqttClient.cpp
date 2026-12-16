@@ -4,6 +4,41 @@
 #include "RpcKeyProofEmbedded.h"
 #include "classes/IoTDiscovery.h"
 #include <cstring>
+#if IOTM_MQTT_TLS == 1
+#include "RpcMqttTlsPolicy.h"
+#include "MqttTlsCaLocal.h"
+#include <time.h>
+
+// A plausible clock is only a prerequisite for X.509 validity checking.
+// It does not authenticate the time source. Never disable verification.
+static bool prepareMqttTls() {
+    const time_t now = time(nullptr);
+    if (!iotm_rpc::mqttTlsConfigAllowed(mqttServer.c_str(),mqttPort,
+            IOTM_MQTT_TLS_HOST,IOTM_MQTT_TLS_PORT,
+            mqttUser.length()>0 && mqttPass.length()>0,
+            now >= 1704067200)) {
+        SerialPrint("E",F("MQTT"),F("TLS configuration or clock not ready"));
+        return false;
+    }
+    if (!strstr(IOTM_MQTT_CA_PEM,"-----BEGIN CERTIFICATE-----")) {
+        SerialPrint("E",F("MQTT"),F("TLS CA missing"));
+        return false;
+    }
+#if defined(ESP8266)
+    static BearSSL::X509List anchors(IOTM_MQTT_CA_PEM);
+    if (!anchors.getCount()) {
+        SerialPrint("E",F("MQTT"),F("TLS CA invalid"));
+        return false;
+    }
+    espClient.setTrustAnchors(&anchors);
+    espClient.setX509Time(now);
+#elif defined(ESP32)
+    espClient.setCACert(IOTM_MQTT_CA_PEM);
+    espClient.setHandshakeTimeout(10);
+#endif
+    return true;
+}
+#endif
 
 // MQTT Extended 0.15.0: metadata only. Do not expose the settings document.
 static char lastPublishedDeviceName[97] = {};
@@ -218,6 +253,9 @@ boolean mqttConnect() {
 
     // setLedStatus(LED_FAST);
 
+#if IOTM_MQTT_TLS == 1
+    if (!mqtt.connected() && !prepareMqttTls()) return false;
+#endif
     mqtt.setServer(mqttServer.c_str(), mqttPort);
 
     if (!mqtt.connected()) {
