@@ -28,6 +28,8 @@ def main():
     parser.add_argument('--root', required=True)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int)
+    parser.add_argument('--websocket', action='store_true',
+                        help='Use MQTT over WebSocket at /mqtt')
     parser.add_argument('--username', required=True)
     parser.add_argument('--ca', help='CA PEM for verified TLS')
     parser.add_argument('--lab-plaintext', action='store_true',
@@ -47,7 +49,11 @@ def main():
                 raise ValueError('Plaintext lab requires loopback broker and no CA argument')
         elif not args.ca:
             raise ValueError('Verified TLS requires --ca')
-        port = args.port or (18884 if args.lab_plaintext else 8883)
+        if args.websocket and not args.lab_plaintext and args.port is None:
+            raise ValueError('Specify the verified TLS WebSocket port')
+        port = args.port or (9002 if args.websocket else (18884 if args.lab_plaintext else 8883))
+        if not 1 <= port <= 65535:
+            raise ValueError('Invalid port')
         key = read_key(args.device)
         nonce = secrets.token_bytes(32)
         request = nonce + tag(key, args.device, nonce)
@@ -57,7 +63,10 @@ def main():
         response_topic = args.root + '/rpc/v1/proof/response'
         state = {'sent': False, 'verified': False, 'error': False}
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv311,
-                             clean_session=True)
+                             clean_session=True,
+                             transport='websockets' if args.websocket else 'tcp')
+        if args.websocket:
+            client.ws_set_options(path='/mqtt')
         client.username_pw_set(args.username, getpass.getpass('MQTT password: '))
         if not args.lab_plaintext:
             client.tls_set_context(ssl.create_default_context(cafile=args.ca))
