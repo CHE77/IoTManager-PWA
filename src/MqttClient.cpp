@@ -1,11 +1,46 @@
 #include "MqttClient.h"
 #include "MqttExtendedVersion.h"
 #include "RpcNameValidation.h"
+#include "RpcKeyProofEmbedded.h"
 #include "classes/IoTDiscovery.h"
 #include <cstring>
 
 // MQTT Extended 0.15.0: metadata only. Do not expose the settings document.
 static char lastPublishedDeviceName[97] = {};
+#if IOTM_RPC_KEY_PROOF == 1
+static bool proofSubscribed = false;
+static bool proofAttempted = false;
+static uint32_t proofLastAttempt = 0;
+static const char proofRequestSuffix[] = "/rpc/v1/proof/request";
+static const char proofResponseSuffix[] = "/rpc/v1/proof/response";
+static String proofTopic(const char* suffix) {
+    String topic;
+    const size_t n = mqttRootDevice.length() + strlen(suffix);
+    if (mqttRootDevice.isEmpty() || mqttRootDevice.length() > 96 ||
+        mqttRootDevice.indexOf('+') >= 0 || mqttRootDevice.indexOf('#') >= 0 ||
+        !topic.reserve(n+1)) return topic;
+    topic = mqttRootDevice;
+    topic += suffix;
+    if (topic.length() != n) topic = "";
+    return topic;
+}
+static void handleKeyProof(const char* topic, const uint8_t* data, size_t n) {
+    using namespace iotm_rpc::proof;
+    if (!proofSubscribed || !mqtt.connected() || n != packetBytes) return;
+    const String request = proofTopic(proofRequestSuffix);
+    if (request.isEmpty() || strcmp(topic,request.c_str())) return;
+    const uint32_t now = millis();
+    if (proofAttempted && uint32_t(now-proofLastAttempt) < 1000u) return;
+    proofAttempted = true;
+    proofLastAttempt = now;
+    uint8_t response[packetBytes] = {};
+    if (answerStoredKey(chipId.c_str(),data,n,response)) {
+        const String dest=proofTopic(proofResponseSuffix);
+        if (!dest.isEmpty()) mqtt.publish(dest.c_str(),response,sizeof(response),false);
+    }
+    wipe(response,sizeof(response));
+}
+#endif
 static bool publishDeviceInfo(bool force = true) {
     if (!mqtt.connected() || mqttRootDevice.isEmpty()) return false;
 
@@ -38,7 +73,11 @@ static bool publishDeviceInfo(bool force = true) {
     const char* platform = "unknown";
 #endif
 
+#if IOTM_RPC_KEY_PROOF == 1
+    StaticJsonDocument<352> info;
+#else
     StaticJsonDocument<320> info;
+#endif
     info["id"] = chipId.c_str();
     info["name"] = deviceName;
     info["platform"] = platform;
@@ -51,6 +90,9 @@ static bool publishDeviceInfo(bool force = true) {
     capabilities.add("info");
     capabilities.add("heartbeat");
     capabilities.add("rpc-disabled");
+#if IOTM_RPC_KEY_PROOF == 1
+    if (proofSubscribed) capabilities.add("rpc-key-proof");
+#endif
     if (info.overflowed()) return false;
 
     // Bounded serialization; JSON escaping is performed by ArduinoJson.
@@ -255,6 +297,14 @@ void mqttSubscribe() {
     mqtt.subscribe(mqttPrefix.c_str());
     mqtt.subscribe((mqttRootDevice + "/+/control").c_str());
     mqtt.subscribe((mqttRootDevice + "/update").c_str());
+#if IOTM_RPC_KEY_PROOF == 1
+    proofSubscribed = false;
+    const String request = proofTopic(proofRequestSuffix);
+    if (!request.isEmpty() &&
+        iotm_rpc::enrollment::keyState() == iotm_rpc::enrollment::KeyState::Valid) {
+        proofSubscribed = mqtt.subscribe(request.c_str(),0);
+    }
+#endif
 
     if (jsonReadBool(settingsFlashJson, "mqttin")) {
         mqtt.subscribe((mqttPrefix + "/+/+/event/#").c_str());
@@ -303,7 +353,12 @@ void mqttSubscribeExternal(String topic, bool usePrefix) {
 
 void mqttCallback(char* topic, uint8_t* payload, size_t length) {
     // No RPC command may fall through to legacy module, HELLO or control handlers.
-    if (iotm_rpc::isReservedRpcTopic(mqttRootDevice.c_str(), topic)) return;
+    if (iotm_rpc::isReservedRpcTopic(mqttRootDevice.c_str(), topic)) {
+#if IOTM_RPC_KEY_PROOF == 1
+        handleKeyProof(topic,payload,length);
+#endif
+        return;
+    }
     String topicStr = String(topic);
     // SerialPrint("i", "=>MQTT", topicStr);
     String payloadStr;
