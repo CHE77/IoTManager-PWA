@@ -1,5 +1,6 @@
 #include "MqttClient.h"
 #include "MqttExtendedVersion.h"
+#include "RpcNameValidation.h"
 #include "classes/IoTDiscovery.h"
 #include <cstring>
 
@@ -49,6 +50,7 @@ static bool publishDeviceInfo(bool force = true) {
     JsonArray capabilities = info.createNestedArray("capabilities");
     capabilities.add("info");
     capabilities.add("heartbeat");
+    capabilities.add("rpc-disabled");
     if (info.overflowed()) return false;
 
     // Bounded serialization; JSON escaping is performed by ArduinoJson.
@@ -300,6 +302,8 @@ void mqttSubscribeExternal(String topic, bool usePrefix) {
 }
 
 void mqttCallback(char* topic, uint8_t* payload, size_t length) {
+    // No RPC command may fall through to legacy module, HELLO or control handlers.
+    if (iotm_rpc::isReservedRpcTopic(mqttRootDevice.c_str(), topic)) return;
     String topicStr = String(topic);
     // SerialPrint("i", "=>MQTT", topicStr);
     String payloadStr;
