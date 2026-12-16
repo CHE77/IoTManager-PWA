@@ -1,5 +1,6 @@
 #include "MqttExtendedVersion.h"
 #include "Main.h"
+#include "RpcStorageDiagnostic.h"
 #ifndef IOTM_RPC_CRYPTO_SELFTEST
 #define IOTM_RPC_CRYPTO_SELFTEST 0
 #endif
@@ -141,6 +142,7 @@ void setup() {
     setChipId();
 
     verifyFirmware();
+    iotm_rpc::printStorageLayoutDiagnostic();
 
 #if defined(IOTM_RPC_CRYPTO_SELFTEST) && IOTM_RPC_CRYPTO_SELFTEST && (defined(ESP8266) || defined(ESP32))
     // One-time diagnostic, before loading user configuration. No RPC is enabled.
