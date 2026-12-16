@@ -12,6 +12,7 @@ CPP = (
     'rpc_storage_record', 'rpc_storage_fixture', 'rpc_enrollment_record',
     'rpc_name_validation', 'rpc_rename_transaction', 'rpc_settings_commit',
     'rpc_key_proof', 'rpc_session_keys', 'rpc_mqtt_tls_policy',
+    'rpc_device_info_refresh',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys'}

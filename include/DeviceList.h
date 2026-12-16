@@ -13,6 +13,7 @@ extern AsyncUDP asyncUdp;
 
 extern const String getThisDevice();
 extern void addThisDeviceToList();
+bool getManualDeviceListForWeb(String& out);
 extern void udpListningInit();
 extern void  udpBroadcastInit();
 extern String uint8tToString(uint8_t* data, size_t len);

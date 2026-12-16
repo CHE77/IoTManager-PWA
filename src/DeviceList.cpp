@@ -1,5 +1,6 @@
 #include "DeviceList.h"
 #include "utils/JsonUtils.h"
+#include "RpcNameValidation.h"
 
 const String getThisDevice() {
     String thisDevice = "{}";
@@ -14,6 +15,48 @@ const String getThisDevice() {
     jsonWriteInt_(thisDevice, F("fv"), FIRMWARE_VERSION);
     thisDevice = "[" + thisDevice + "]";
     return thisDevice;
+}
+
+// Overlay only the exact local device's name on a bounded manual list.
+// Never write the manual list, change peer names, or add a missing record.
+bool getManualDeviceListForWeb(String& out) {
+#if (defined(ESP8266) && defined(esp8266_4mb)) || (defined(ESP32) && defined(esp32_4mb))
+    if (chipId.isEmpty()) return false;
+    StaticJsonDocument<64> filter;
+    filter["name"] = true;
+    StaticJsonDocument<256> selected;
+    if (deserializeJson(selected,settingsFlashJson,DeserializationOption::Filter(filter)))
+        return false;
+    const char* name = selected["name"].as<const char*>();
+    if (!name || !iotm_rpc::validDeviceName(name,strlen(name))) return false;
+    String raw = readFile("/devlist.json",2048);
+    if (raw == "failed" || raw == "large" || raw.isEmpty()) return false;
+    DynamicJsonDocument doc(4096);
+    if (deserializeJson(doc,raw) || doc.overflowed() || !doc.is<JsonArray>()) return false;
+    JsonObject match;
+    unsigned matches = 0;
+    for (JsonVariant entry : doc.as<JsonArray>()) {
+        if (!entry.is<JsonObject>()) return false;
+        const char* id = entry["id"].as<const char*>();
+        if (id && !strcmp(id,chipId.c_str())) {
+            match = entry.as<JsonObject>();
+            ++matches;
+        }
+    }
+    if (matches != 1) return false;
+    const char* old = match["name"].as<const char*>();
+    if (old && !strcmp(old,name)) return false;
+    match["name"] = name;
+    if (doc.overflowed()) return false;
+    const size_t n = measureJson(doc);
+    if (!n || n > 2048) return false;
+    out = "";
+    if (!out.reserve(n+1)) return false;
+    return serializeJson(doc,out)==n && out.length()==n;
+#else
+    (void)out;
+    return false;
+#endif
 }
 
 void addThisDeviceToList() {

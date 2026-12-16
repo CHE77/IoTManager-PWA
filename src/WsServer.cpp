@@ -1,5 +1,8 @@
 #include "WsServer.h"
 #include "classes/IoTScenario.h"
+#include "MqttClient.h"
+#include <stdlib.h>
+#include <string.h>
 extern IoTScenario iotScen;
 
 // авторизация веб-интерфейса, см. StandWebServer.cpp
@@ -226,7 +229,9 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 settingsFlashJson.replace("\r\n", "");
                 // Never log settingsFlashJson: it contains credentials.
                 WiFiUtilsItit();
-#endif                
+#endif
+                // Notify only about active local metadata, not a durable-write ACK.
+                mqttRequestDeviceInfoRefresh();
             }
 
             // обработка кнопки сохранить настройки mqtt
@@ -625,11 +630,13 @@ void sendStringToWs(const String& header, String& payload, int client_id) {
         return;
     }
 
-    String msg = header + "|0012|" + payload;
-    size_t totalSize = msg.length();
-   // SerialPrint("E", "sendStringToWs", msg);
-    char dataArray[totalSize];
-    msg.toCharArray(dataArray, totalSize + 1);
+    // Same binary framing, without a variable-size stack buffer or extra NUL write.
+    const size_t totalSize = 12u + payload.length();
+    auto* dataArray = static_cast<uint8_t*>(malloc(totalSize));
+    if (!dataArray) return;
+    memcpy(dataArray,header.c_str(),6);
+    memcpy(dataArray+6,"|0012|",6);
+    memcpy(dataArray+12,payload.c_str(),payload.length());
 #ifdef ASYNC_WEB_SOCKETS
     if (client_id == -1) {
         ws.binaryAll((uint8_t*)dataArray, totalSize);
@@ -643,6 +650,7 @@ void sendStringToWs(const String& header, String& payload, int client_id) {
         standWebSocket.sendBIN(client_id, (uint8_t*)dataArray, totalSize);
     }
 #endif
+    free(dataArray);
 }
 
 void disconnectWSClient(uint8_t client_id)
@@ -659,7 +667,12 @@ void sendDeviceList(uint8_t num)
         sendStringToWs("devlis", devListHeapJson, num);
     } else {
         // если выключен автопоиск то отдаем список из флешь памяти
-        sendFileToWsByFrames("/devlist.json", "devlis", "", num, WEB_SOCKETS_FRAME_SIZE);
+        String updated;
+        if (getManualDeviceListForWeb(updated)) {
+            sendStringToWs("devlis",updated,num);
+        } else {
+            sendFileToWsByFrames("/devlist.json", "devlis", "", num, WEB_SOCKETS_FRAME_SIZE);
+        }
         SerialPrint("i", "FS", "flash list");
     }
 }

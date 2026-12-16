@@ -1,6 +1,7 @@
 #include "MqttClient.h"
 #include "MqttExtendedVersion.h"
 #include "RpcNameValidation.h"
+#include "RpcDeviceInfoRefresh.h"
 #include "RpcKeyProofEmbedded.h"
 #include "classes/IoTDiscovery.h"
 #include <cstring>
@@ -42,6 +43,9 @@ static bool prepareMqttTls() {
 
 // MQTT Extended 0.15.0: metadata only. Do not expose the settings document.
 static char lastPublishedDeviceName[97] = {};
+static iotm_rpc::DeviceInfoRefresh deviceInfoRefresh;
+
+void mqttRequestDeviceInfoRefresh() { deviceInfoRefresh.request(); }
 #if IOTM_RPC_KEY_PROOF == 1
 static bool proofSubscribed = false;
 static bool proofAttempted = false;
@@ -146,7 +150,10 @@ static bool publishDeviceInfo(bool force = true) {
         return false;
     }
     const bool ok = mqtt.endPublish();
-    if (ok) memcpy(lastPublishedDeviceName, deviceName, strlen(deviceName) + 1);
+    if (ok) {
+        memcpy(lastPublishedDeviceName, deviceName, strlen(deviceName) + 1);
+        deviceInfoRefresh.published();
+    }
     return ok;
 }
 
@@ -229,6 +236,10 @@ void mqttLoop() {
         return;
     }
     mqtt.loop();
+    const uint32_t now = millis();
+    if (mqtt.connected() && deviceInfoRefresh.due(now)) {
+        deviceInfoRefresh.complete(now,publishDeviceInfo(false));
+    }
     if (mqtt.connected() && static_cast<uint32_t>(millis() - heartbeatLastMs) >= HEARTBEAT_INTERVAL_MS) {
         publishHeartbeat();
         // Refresh metadata only if the active local settings name changed.

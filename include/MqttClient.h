@@ -13,6 +13,7 @@ bool isSecondBrokerSet();
 boolean mqttConnect();
 void mqttReconnect();
 void mqttLoop();
+void mqttRequestDeviceInfoRefresh();
 void mqttSubscribe();
 bool mqttIsConnect();
 
