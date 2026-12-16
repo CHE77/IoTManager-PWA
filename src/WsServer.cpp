@@ -1,6 +1,7 @@
 #include "WsServer.h"
 #include "classes/IoTScenario.h"
 #include "MqttClient.h"
+#include "RpcSettingsBackend.h"
 #include <stdlib.h>
 #include <string.h>
 extern IoTScenario iotScen;
@@ -71,7 +72,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             size_t maxAllowedHeaderSize = 15;  // максимальное количество символов заголовка
             size_t headerLenth = 0;
             String headerStr;
-            for (size_t i = 0; i <= maxAllowedHeaderSize; i++) {
+            for (size_t i = 0; i < length && i <= maxAllowedHeaderSize; i++) {
                 headerLenth++;
                 char s = (char)payload[i];
                 headerStr += s;
@@ -82,6 +83,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             }
             if (!endOfHeaderFound) {
                 SerialPrint("E", "WS " + String(num), "Package without header");
+                break;
             }
 
             //----------------------------------------------------------------------//
@@ -219,14 +221,36 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // обработка кнопки сохранить settings.json
             else if (headerStr == "/sgnittes|") {
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+                if (!webAuthEnabled() || webCredsMatch("admin","admin") ||
+                    num >= WEBSOCKETS_CLIENT_MAX || !wsClientAuthenticated[num]) {
+                    standWebSocket.sendTXT(num, "/authreq|");
+                    break;
+                }
+                const auto result = iotm_rpc::saveLocalSettingsTransaction(
+                    payload + headerLenth,length - headerLenth);
+                if (result != iotm_rpc::SettingsCommit::Committed) {
+                    const char* status = result == iotm_rpc::SettingsCommit::Unknown ?
+                        "OUTCOME_UNKNOWN" : "NOT_COMMITTED";
+                    Serial.printf("Local settings transaction: %s\n",status);
+                    jsonWriteStr_(errorsHeapJson,"rpcSave",status);
+                    sendStringToWs("errors",errorsHeapJson,num);
+                    break;
+                }
+                Serial.println("Local settings transaction: COMMITTED_VERIFIED");
+                jsonWriteStr_(errorsHeapJson,"rpcSave","COMMITTED_VERIFIED");
+#else
                 writeUint8tToString(payload, length, headerLenth, settingsFlashJson);
                 writeFileUint8tByFrames("settings.json", payload, length, headerLenth, 256);
+#endif
                 sendStringToWs("errors", errorsHeapJson, num);
                 // если не было создано приема данных по udp - то создадим его
                 addThisDeviceToList();
 #ifdef WIFI_ASYNC                
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 0
                 settingsFlashJson = readFile(F("settings.json"), 4096);
                 settingsFlashJson.replace("\r\n", "");
+#endif
                 // Never log settingsFlashJson: it contains credentials.
                 WiFiUtilsItit();
 #endif

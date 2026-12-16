@@ -1,4 +1,5 @@
 #include "StandWebServer.h"
+#include "RpcSettingsBackend.h"
 #ifdef STANDARD_WEB_SERVER
 
 // We'll use our own simple base64 implementation
@@ -223,6 +224,10 @@ HTTP.on("/email", HTTP_ANY, []() {
 
     HTTP.on("/set", HTTP_GET, []() {
         if (!requireAuth()) return;
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+        HTTP.send(403,"text/plain","Disabled in local transaction lab mode");
+        return;
+#endif
         
         if (HTTP.hasArg(F("routerssid")) && WiFi.getMode() == WIFI_AP) {
             jsonWriteStr(settingsFlashJson, F("routerssid"), HTTP.arg(F("routerssid")));
@@ -269,12 +274,20 @@ HTTP.on("/email", HTTP_ANY, []() {
     // Create file
     HTTP.on("/edit", HTTP_PUT, []() {
         if (!requireAuth()) return;
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+        HTTP.send(403,"text/plain","Disabled in local transaction lab mode");
+        return;
+#endif
         handleFileCreate();
     });
 
     // Delete file
     HTTP.on("/edit", HTTP_DELETE, []() {
         if (!requireAuth()) return;
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+        HTTP.send(403,"text/plain","Disabled in local transaction lab mode");
+        return;
+#endif
         handleFileDelete();
     });
 
@@ -283,6 +296,10 @@ HTTP.on("/email", HTTP_ANY, []() {
     // - second callback handles file upload at that location
     HTTP.on("/edit", HTTP_POST, []() {
         if (!requireAuth()) return;
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+        HTTP.send(403,"text/plain","Disabled in local transaction lab mode");
+        return;
+#endif
         replyOK();
     }, handleFileUpload);
     
@@ -511,6 +528,12 @@ String getContentType(String filename) {
    Read the given file from the filesystem and stream it back to the client
 */
 bool handleFileRead(String path) {
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    if (path.indexOf(".rpc-settings.tmp") >= 0) {
+        HTTP.send(403,"text/plain","Reserved file");
+        return true;
+    }
+#endif
     //    DBG_OUTPUT_PORT.println(String("handleFileRead: ") + path);
     if (path.endsWith("/")) {
         path += "index.html";
@@ -569,6 +592,9 @@ String lastExistingParent(String path) {
    Handle a file upload request
 */
 void handleFileUpload() {
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    return; // Upload callbacks precede the main HTTP handler.
+#endif
     if (HTTP.uri() != "/edit") {
         return;
     }

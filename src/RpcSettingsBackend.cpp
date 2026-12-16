@@ -2,6 +2,12 @@
 #include "RpcSettingsCommit.h"
 #include "EspFileSystem.h"
 #include <ArduinoJson.h>
+#include <utility>
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+#if !USE_LITTLEFS || !defined(STANDARD_WEB_SERVER) || !defined(STANDARD_WEB_SOCKETS) || defined(ASYNC_WEB_SERVER) || defined(ASYNC_WEB_SOCKETS) || !((defined(ESP8266) && defined(esp8266_4mb)) || (defined(ESP32) && defined(esp32_4mb)))
+#error "Local transaction lab mode requires reviewed LittleFS and standard web profiles"
+#endif
+#endif
 
 namespace iotm_rpc {
 #if USE_LITTLEFS && ((defined(ESP8266) && defined(esp8266_4mb)) || (defined(ESP32) && defined(esp32_4mb)))
@@ -69,6 +75,42 @@ struct FixedPaths {
     bool promote() { return FileFS.rename(stagePath,livePath); }
 };
 } // namespace
+
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length) {
+    static bool uncertain = false;
+    if (uncertain || !bytes || !length || length > maxSettings ||
+        memchr(bytes,0,length)) return SettingsCommit::NotCommitted;
+    String candidate;
+    {
+        DynamicJsonDocument doc(documentCapacity);
+        if (doc.capacity() < documentCapacity ||
+            deserializeJson(doc,reinterpret_cast<const char*>(bytes),length) ||
+            doc.overflowed() || !doc.is<JsonObject>()) return SettingsCommit::NotCommitted;
+        const char* name = doc["name"].as<const char*>();
+        const char* user = doc["weblogin"].as<const char*>();
+        const char* pass = doc["webpass"].as<const char*>();
+        // Lab mode must not turn off local web authentication or use the factory pair.
+        if (!name || !validDeviceName(name,strlen(name)) || !user || !*user ||
+            !pass || !*pass || (!strcmp(user,"admin") && !strcmp(pass,"admin")))
+            return SettingsCommit::NotCommitted;
+        const size_t n = measureJson(doc);
+        if (!n || n > maxSettings || !candidate.reserve(n+1) ||
+            serializeJson(doc,candidate)!=n || candidate.length()!=n)
+            return SettingsCommit::NotCommitted;
+    }
+    FixedPaths storage;
+    const auto result = commitSettings(storage,
+        reinterpret_cast<const uint8_t*>(candidate.c_str()),candidate.length());
+    if (result == SettingsCommit::Committed) {
+        settingsFlashJson = std::move(candidate);
+        onFlashWrite();
+    } else if (result == SettingsCommit::Unknown) {
+        uncertain = true;
+    }
+    return result;
+}
+#endif
 
 bool LittleFsNameBackend::read(NameSnapshot& snapshot) {
     DynamicJsonDocument doc(documentCapacity);
