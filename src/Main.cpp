@@ -1,6 +1,7 @@
 #include "MqttExtendedVersion.h"
 #include "Main.h"
 #include "RpcStorageDiagnostic.h"
+#include "RpcLocalEnrollment.h"
 #ifndef IOTM_RPC_CRYPTO_SELFTEST
 #define IOTM_RPC_CRYPTO_SELFTEST 0
 #endif
@@ -111,6 +112,9 @@ void setup() {
 
     Serial.begin(115200);
     Serial.flush();
+#if IOTM_RPC_LOCAL_ENROLLMENT == 1
+    WiFi.mode(WIFI_OFF);
+#endif
     //----------- Отладка EXCEPTION (функции с заглушками для отключения) ---------
 #if defined(RESTART_DEBUG_INFO)  
     //Привязка коллбэк функции для вызова при перезагрузке
@@ -143,6 +147,12 @@ void setup() {
 
     verifyFirmware();
     iotm_rpc::printStorageLayoutDiagnostic();
+    iotm_rpc::enrollment::printKeyStatus();
+#if IOTM_RPC_LOCAL_ENROLLMENT == 1
+    stopErrorMarker(SETUPBASE_ERRORMARKER);
+    Serial.println("RPC local maintenance mode; normal services disabled");
+    return;
+#endif
 
 #if defined(IOTM_RPC_CRYPTO_SELFTEST) && IOTM_RPC_CRYPTO_SELFTEST && (defined(ESP8266) || defined(ESP32))
     // One-time diagnostic, before loading user configuration. No RPC is enabled.
@@ -343,6 +353,10 @@ void setup() {
 }
 
 void loop() {
+#if IOTM_RPC_LOCAL_ENROLLMENT == 1
+    iotm_rpc::enrollment::localLoop(chipId.c_str());
+    return;
+#endif
 #if defined(WIFI_ASYNC)
     static bool udpFirstFlag = true;
     // Перенесли после получения IP, так как теперь работа WiFi асинхронная
