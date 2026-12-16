@@ -10,9 +10,44 @@ extern uint32_t _EEPROM_start;
 }
 #elif defined(ESP32) && defined(esp32_4mb)
 #include <esp_partition.h>
+#include <nvs.h>
 #endif
 
 namespace iotm_rpc {
+// Only called for the exact approved geometry. Never display raw bytes.
+#if defined(ESP8266) && defined(esp8266_4mb)
+inline const char* candidateSectorStatus(uint32_t fsEnd) {
+    uint32_t words[16];
+    const uint32_t offset = fsEnd - 0x40200000u;
+    const char* status = "EMPTY";
+    for (uint32_t i = 0; i < 4096u; i += sizeof(words)) {
+        if (!ESP.flashRead(offset + i, words, sizeof(words))) {
+            status = "READ_ERROR";
+            break;
+        }
+        bool blank = true;
+        for (uint32_t word : words) if (word != 0xffffffffu) blank = false;
+        if (!blank) {
+            status = "OCCUPIED";
+            break;
+        }
+        yield();
+    }
+    volatile uint32_t* wipe = words;
+    for (size_t i = 0; i < sizeof(words)/sizeof(words[0]); ++i) wipe[i] = 0;
+    return status;
+}
+#elif defined(ESP32) && defined(esp32_4mb)
+inline const char* candidateNamespaceStatus() {
+    nvs_handle_t handle;
+    const esp_err_t rc = nvs_open("iotm_rpc", NVS_READONLY, &handle);
+    if (rc == ESP_ERR_NVS_NOT_FOUND) return "ABSENT";
+    if (rc != ESP_OK) return "UNAVAILABLE";
+    nvs_close(handle);
+    // Existing namespace must not be assumed to be ours.
+    return "EXISTS";
+}
+#endif
 inline void printStorageLayoutDiagnostic() {
 #if defined(ESP8266) && defined(esp8266_4mb)
     const uint32_t fsStart = reinterpret_cast<uintptr_t>(&_FS_start);
@@ -27,6 +62,8 @@ inline void printStorageLayoutDiagnostic() {
     const bool eligible = eligibleEsp8266Layout(configured, physical, fsStart, fsEnd, eepromStart);
     Serial.printf("RPC storage: ESP8266 layout %s (read-only diagnostic)\n",
                   eligible ? "MATCH" : "UNSUPPORTED");
+    if (eligible) Serial.printf("RPC storage: candidate sector %s (read-only)\n",
+                                candidateSectorStatus(fsEnd));
 #elif defined(ESP32) && defined(esp32_4mb)
     const esp_partition_t* p = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
@@ -38,6 +75,8 @@ inline void printStorageLayoutDiagnostic() {
                           eligibleEsp32Nvs(p->address, p->size);
     Serial.printf("RPC storage: ESP32 layout %s (read-only diagnostic)\n",
                   eligible ? "MATCH" : "UNSUPPORTED");
+    if (eligible) Serial.printf("RPC storage: NVS namespace %s (read-only)\n",
+                                candidateNamespaceStatus());
 #endif
 }
 } // namespace iotm_rpc
