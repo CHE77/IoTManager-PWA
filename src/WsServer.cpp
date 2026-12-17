@@ -19,6 +19,10 @@ extern void invalidateWebAuthSessions();
 #endif
 
 #ifdef STANDARD_WEB_SOCKETS
+// Remember only a parameter-free connection-page READ on the same socket.
+// Never queue a settings write or carry a request across disconnects.
+static bool pendingConnectionRead[WEBSOCKETS_CLIENT_MAX] = {};
+
 void standWebSocketsInit() {
     standWebSocket.begin();
     standWebSocket.onEvent(webSocketEvent);
@@ -26,6 +30,7 @@ void standWebSocketsInit() {
     for (size_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++)
     {
         ws_clients[i] = -1;
+        pendingConnectionRead[i] = false;
     }
 }
 
@@ -33,6 +38,24 @@ void standWebSocketsInit() {
 static bool wsClientAllowed(uint8_t num) {
     if (!webAuthEnabled()) return true;
     return num < WEBSOCKETS_CLIENT_MAX && wsClientAuthenticated[num];
+}
+
+// Call only after the same connection is authorized.
+static void sendConnectionPage(uint8_t num) {
+    if (!wsClientAllowed(num)) return;
+    sendFileToWsByFrames("/widgets.json", "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
+    sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);
+    sendStringToWs("settin", settingsFlashJson, num);
+#ifdef WIFI_ASYNC                
+    ssidListHeapJson = "{}";
+    jsonWriteStr_(ssidListHeapJson, "0", "Scanning...");
+#endif
+    sendStringToWs("ssidli", ssidListHeapJson, num);
+    sendStringToWs("errors", errorsHeapJson, num);
+    // запуск асинхронного сканирования wifi сетей при переходе на страницу
+    // соединений RouterFind(jsonReadStr(settingsFlashJson,
+    // F("routerssid")));
+
 }
 
 void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
@@ -46,6 +69,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // Clean up authentication state
             if (num < WEBSOCKETS_CLIENT_MAX) {
                 wsClientAuthenticated[num] = false;
+                pendingConnectionRead[num] = false;
             }
             standWebSocket.disconnect(num);
         } break;
@@ -55,8 +79,9 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             
             // 1. Сразу легализуем клиента для таски в main.cpp
             if (num < WEBSOCKETS_CLIENT_MAX) {
-                ws_clients[num] = 1; 
+                ws_clients[num] = 1;
                 wsClientAuthenticated[num] = false;
+                pendingConnectionRead[num] = false;
             }
             
             // 2. Если клиентов слишком много, мягко кикаем ТОЛЬКО ЛИШНЕГО
@@ -100,6 +125,11 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                            headerStr == "/params|" || headerStr == "/charts|" || headerStr == "/control|" ||
                            headerStr == "/devlist|" || headerStr == "/auth|";
             if (!openCmd && !wsClientAllowed(num)) {
+                if (num < WEBSOCKETS_CLIENT_MAX && headerStr == "/connection|" &&
+                    length == headerLenth) {
+                    pendingConnectionRead[num] = true;
+                    SerialPrint("i","WS " + String(num),"Connection page deferred until authentication");
+                }
                 standWebSocket.sendTXT(num, "/authreq|");
                 SerialPrint("E", "WS " + String(num), "Access denied: " + headerStr);
                 break;
@@ -210,18 +240,8 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // отвечаем данными на запрос страницы
             else if (headerStr == "/connection|") {
-                sendFileToWsByFrames("/widgets.json", "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendStringToWs("settin", settingsFlashJson, num);
-#ifdef WIFI_ASYNC                
-                ssidListHeapJson = "{}";
-                jsonWriteStr_(ssidListHeapJson, "0", "Scanning...");
-#endif
-                sendStringToWs("ssidli", ssidListHeapJson, num);
-                sendStringToWs("errors", errorsHeapJson, num);
-                // запуск асинхронного сканирования wifi сетей при переходе на страницу
-                // соединений RouterFind(jsonReadStr(settingsFlashJson,
-                // F("routerssid")));
+                if (num < WEBSOCKETS_CLIENT_MAX) pendingConnectionRead[num] = false;
+                sendConnectionPage(num);
             }
 
             // обработка кнопки сохранить settings.json
@@ -482,7 +502,16 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                     wsClientAuthenticated[num] = true;
                     standWebSocket.sendTXT(num, "/authok|");
                     SerialPrint("i", "WS " + String(num), "WebSocket client authenticated");
+                    if (pendingConnectionRead[num]) {
+                        pendingConnectionRead[num] = false;
+                        SerialPrint("i","WS " + String(num),"Restoring authenticated connection page");
+                        sendConnectionPage(num);
+                    }
                 } else {
+                    if (num < WEBSOCKETS_CLIENT_MAX) {
+                        wsClientAuthenticated[num] = false;
+                        pendingConnectionRead[num] = false;
+                    }
                     standWebSocket.sendTXT(num, "/authfail|");
                     SerialPrint("E", "WS " + String(num), "WebSocket authentication failed");
                 }
