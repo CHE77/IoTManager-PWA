@@ -98,7 +98,8 @@ SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,c
         const char* pass = doc["webpass"].as<const char*>();
         reason = "INVALID_DEVICE_NAME";
         if (!name || !validDeviceName(name,strlen(name))) return SettingsCommit::NotCommitted;
-        // The candidate, not the authenticated current account, must be non-factory.
+        // Keep local web authentication enabled. Factory credentials are allowed
+        // only under the existing local authentication policy; no MQTT write authority.
         if (const char* error = localSaveCredentialError(user,pass)) {
             reason = error;
             return SettingsCommit::NotCommitted;

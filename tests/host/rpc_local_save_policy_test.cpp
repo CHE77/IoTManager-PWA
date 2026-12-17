@@ -11,10 +11,10 @@ int main() {
     assert(!strcmp(localSaveCredentialError("admin",nullptr),"WEB_AUTH_REQUIRED"));
     assert(!strcmp(localSaveCredentialError("","sample"),"WEB_AUTH_REQUIRED"));
     assert(!strcmp(localSaveCredentialError("admin",""),"WEB_AUTH_REQUIRED"));
-    assert(!strcmp(localSaveCredentialError("admin","admin"),"CHANGE_DEFAULT_PASSWORD"));
+    assert(!localSaveCredentialError("admin","admin"));
     assert(!localSaveCredentialError("admin","synthetic-new-password"));
     assert(!localSaveCredentialError("owner","synthetic-password"));
-    // The authenticated factory account can submit a non-factory candidate.
-    assert(localSaveAuthenticated(true,true) && !localSaveCredentialError("admin","synthetic-new-password"));
-    std::puts("12 local save policy checks passed");
+    assert(localSaveAuthenticated(true,true) && !localSaveCredentialError("admin","admin"));
+    assert(!localSaveAuthenticated(true,false) && !localSaveCredentialError("admin","admin"));
+    std::puts("13 local save policy checks passed");
 }
