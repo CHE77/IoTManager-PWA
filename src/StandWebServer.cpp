@@ -52,6 +52,16 @@ AuthToken authTokens[AUTH_TOKENS_MAX];
 // авторизация конкретного WS соединения (команда /auth|)
 bool wsClientAuthenticated[WEBSOCKETS_CLIENT_MAX] = {false};
 
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+void invalidateWebAuthSessions() {
+    for (unsigned i=0;i<AUTH_TOKENS_MAX;++i) {
+        authTokens[i].token = "";
+        authTokens[i].ts = 0;
+    }
+    for (unsigned i=0;i<WEBSOCKETS_CLIENT_MAX;++i) wsClientAuthenticated[i] = false;
+}
+#endif
+
 void getWebCreds(String& user, String& pass) {
     user = "admin";
     pass = "admin";

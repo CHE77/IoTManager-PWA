@@ -1,5 +1,6 @@
 #include "RpcSettingsBackend.h"
 #include "RpcSettingsCommit.h"
+#include "RpcLocalSavePolicy.h"
 #include "EspFileSystem.h"
 #include <ArduinoJson.h>
 #include <utility>
@@ -77,36 +78,52 @@ struct FixedPaths {
 } // namespace
 
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
-SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length) {
+SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason) {
     static bool uncertain = false;
-    if (uncertain || !bytes || !length || length > maxSettings ||
+    reason = "OUTCOME_UNKNOWN_REBOOT_REQUIRED";
+    if (uncertain) return SettingsCommit::NotCommitted;
+    reason = "INVALID_PAYLOAD";
+    if (!bytes || !length || length > maxSettings ||
         memchr(bytes,0,length)) return SettingsCommit::NotCommitted;
     String candidate;
     {
         DynamicJsonDocument doc(documentCapacity);
-        if (doc.capacity() < documentCapacity ||
-            deserializeJson(doc,reinterpret_cast<const char*>(bytes),length) ||
+        reason = "JSON_MEMORY";
+        if (doc.capacity() < documentCapacity) return SettingsCommit::NotCommitted;
+        reason = "INVALID_SETTINGS_JSON";
+        if (deserializeJson(doc,reinterpret_cast<const char*>(bytes),length) ||
             doc.overflowed() || !doc.is<JsonObject>()) return SettingsCommit::NotCommitted;
         const char* name = doc["name"].as<const char*>();
         const char* user = doc["weblogin"].as<const char*>();
         const char* pass = doc["webpass"].as<const char*>();
-        // Lab mode must not turn off local web authentication or use the factory pair.
-        if (!name || !validDeviceName(name,strlen(name)) || !user || !*user ||
-            !pass || !*pass || (!strcmp(user,"admin") && !strcmp(pass,"admin")))
+        reason = "INVALID_DEVICE_NAME";
+        if (!name || !validDeviceName(name,strlen(name))) return SettingsCommit::NotCommitted;
+        // The candidate, not the authenticated current account, must be non-factory.
+        if (const char* error = localSaveCredentialError(user,pass)) {
+            reason = error;
             return SettingsCommit::NotCommitted;
+        }
+        reason = "SERIALIZATION_FAILED";
         const size_t n = measureJson(doc);
         if (!n || n > maxSettings || !candidate.reserve(n+1) ||
             serializeJson(doc,candidate)!=n || candidate.length()!=n)
             return SettingsCommit::NotCommitted;
     }
     FixedPaths storage;
+    reason = "LIVE_SETTINGS_MISSING";
+    if (!storage.liveExists()) return SettingsCommit::NotCommitted;
+    reason = "STAGING_FILE_EXISTS";
+    if (storage.stageExists()) return SettingsCommit::NotCommitted;
+    reason = "STAGE_WRITE_OR_VERIFY_FAILED";
     const auto result = commitSettings(storage,
         reinterpret_cast<const uint8_t*>(candidate.c_str()),candidate.length());
     if (result == SettingsCommit::Committed) {
         settingsFlashJson = std::move(candidate);
         onFlashWrite();
+        reason = "COMMITTED_VERIFIED";
     } else if (result == SettingsCommit::Unknown) {
         uncertain = true;
+        reason = "PROMOTE_OR_READBACK_UNKNOWN";
     }
     return result;
 }

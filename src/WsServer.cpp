@@ -2,6 +2,7 @@
 #include "classes/IoTScenario.h"
 #include "MqttClient.h"
 #include "RpcSettingsBackend.h"
+#include "RpcLocalSavePolicy.h"
 #include <stdlib.h>
 #include <string.h>
 extern IoTScenario iotScen;
@@ -12,6 +13,10 @@ extern bool wsClientAuthenticated[WEBSOCKETS_CLIENT_MAX];
 extern bool webAuthEnabled();
 extern bool webCredsMatch(const String& user, const String& pass);
 extern bool authTokenValid(const String& token);
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+extern void getWebCreds(String& user,String& pass);
+extern void invalidateWebAuthSessions();
+#endif
 
 #ifdef STANDARD_WEB_SOCKETS
 void standWebSocketsInit() {
@@ -222,23 +227,34 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // обработка кнопки сохранить settings.json
             else if (headerStr == "/sgnittes|") {
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
-                if (!webAuthEnabled() || webCredsMatch("admin","admin") ||
-                    num >= WEBSOCKETS_CLIENT_MAX || !wsClientAuthenticated[num]) {
+                const bool authenticated = num < WEBSOCKETS_CLIENT_MAX && wsClientAuthenticated[num];
+                if (!iotm_rpc::localSaveAuthenticated(webAuthEnabled(),authenticated)) {
+                    Serial.println("Local settings transaction: NOT_COMMITTED (AUTH_REQUIRED)");
                     standWebSocket.sendTXT(num, "/authreq|");
                     break;
                 }
+                String oldUser, oldPass;
+                getWebCreds(oldUser,oldPass);
+                const char* reason = "UNSPECIFIED";
                 const auto result = iotm_rpc::saveLocalSettingsTransaction(
-                    payload + headerLenth,length - headerLenth);
+                    payload + headerLenth,length - headerLenth,reason);
                 if (result != iotm_rpc::SettingsCommit::Committed) {
                     const char* status = result == iotm_rpc::SettingsCommit::Unknown ?
                         "OUTCOME_UNKNOWN" : "NOT_COMMITTED";
-                    Serial.printf("Local settings transaction: %s\n",status);
+                    Serial.printf("Local settings transaction: %s (%s)\n",status,reason);
                     jsonWriteStr_(errorsHeapJson,"rpcSave",status);
+                    jsonWriteStr_(errorsHeapJson,"rpcSaveReason",reason);
                     sendStringToWs("errors",errorsHeapJson,num);
                     break;
                 }
                 Serial.println("Local settings transaction: COMMITTED_VERIFIED");
                 jsonWriteStr_(errorsHeapJson,"rpcSave","COMMITTED_VERIFIED");
+                jsonWriteStr_(errorsHeapJson,"rpcSaveReason","COMMITTED_VERIFIED");
+                // A password change must revoke sessions and tokens issued under the old credentials.
+                if (!webCredsMatch(oldUser,oldPass)) {
+                    invalidateWebAuthSessions();
+                    Serial.println("Web credentials changed; login required again");
+                }
 #else
                 writeUint8tToString(payload, length, headerLenth, settingsFlashJson);
                 writeFileUint8tByFrames("settings.json", payload, length, headerLenth, 256);

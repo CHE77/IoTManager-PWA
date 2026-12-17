@@ -1,7 +1,7 @@
 #pragma once
 
 // Project release version, independent of upstream IoTManager FIRMWARE_VERSION.
-#define MQTT_EXTENDED_VERSION "0.15.2-beta.1-pre.6"
+#define MQTT_EXTENDED_VERSION "0.15.2-beta.1-pre.7"
 
 #ifdef IOTM_GIT_BUILD_METADATA
 #include "IotmGitBuild.h"

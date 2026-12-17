@@ -12,7 +12,7 @@ namespace iotm_rpc {
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
 // Only called by the existing, explicitly authenticated local WS save handler.
 // No network RPC caller. Unknown commit outcome blocks further saves this boot.
-SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length);
+SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason);
 #endif
 // Local filesystem adapter, intentionally not connected to a network or UI.
 // Requires all settings writers to be excluded by the caller. The caller
