@@ -16,6 +16,7 @@
     "serverip": "http://iotmanager.org",
     "serverlocal": "http://192.168.1.2:5500",
     "log": 0,
+    "testing": true,
     "mqttin": 0,
     "i2c": 0,
     "pinSCL": 0,

@@ -1,11 +1,35 @@
 #include "utils/WiFiUtils.h"
 #include <vector>
+#include <ArduinoJson.h>
 #if defined(ESP32)
 #include <esp_task_wdt.h>
 #endif
 #include "DebugTrace.h"
 #define TRIESONE 20 // количество секунд ожидания подключения к одной сети из несколких
 #define TRIES 30    // количество секунд ожидания подключения сети если она одна
+
+// Only for the existing local UART diagnostics. Missing key means true for
+// compatibility with old settings. Invalid JSON/type or low memory fails closed.
+static bool wifiPasswordTestingEnabled()
+{
+  StaticJsonDocument<64> filter;
+  filter["testing"] = true;
+  StaticJsonDocument<256> doc;
+  if (deserializeJson(doc, settingsFlashJson, DeserializationOption::Filter(filter)) ||
+      doc.overflowed() || !doc.is<JsonObject>())
+    return false;
+  if (!doc.containsKey("testing"))
+    return true;
+  return doc["testing"].is<bool>() && doc["testing"].as<bool>();
+}
+
+// Do not use SerialPrint: it also forwards core logs to WebSocket clients.
+static void printWifiPasswordToSerial(const __FlashStringHelper* label, const String& password)
+{
+  Serial.print(F("[i] [WIFI] "));
+  Serial.print(label);
+  Serial.println(password);
+}
 
 #if defined(esp32_wifirep)
 #include "lwip/lwip_napt.h"
@@ -360,7 +384,8 @@ void routerConnect()
   jsonWriteStr(settingsFlashJson, "ip", WiFi.softAPIP().toString());
   SerialPrint("i", "WIFI", "AP SSID: " + WiFi.softAPSSID());
   SerialPrint("i", "WIFI", "AP IP: " + WiFi.softAPIP().toString());
-  SerialPrint("i", "WIFI", "AP pass: " + _passwordAP);
+  if (wifiPasswordTestingEnabled())
+    printWifiPasswordToSerial(F("AP pass: "), _passwordAP);
 
   String s_staip = "";
   bool static_ip = jsonRead(settingsFlashJson, "wifirep_staip", s_staip);
@@ -426,17 +451,21 @@ void routerConnect()
     WiFi.setOutputPower(20.5);
 #endif
     String _ssid;
-    String _password;
     for (int8_t i = 0; i < _ssidList.size(); i++)
     {
       _ssid = _ssid + _ssidList[i] + "; ";
     }
-    for (int8_t i = 0; i < _passwordList.size(); i++)
-    {
-      _password = _password + _passwordList[i] + "; ";
-    }
     SerialPrint("i", "WIFI", "ssid list: " + _ssid);
-    SerialPrint("i", "WIFI", "pass list: " + _password);
+    if (wifiPasswordTestingEnabled())
+    {
+      Serial.print(F("[i] [WIFI] pass list: "));
+      for (const auto& password : _passwordList)
+      {
+        Serial.print(password);
+        Serial.print(F("; "));
+      }
+      Serial.println();
+    }
   }
   for (size_t i = 0; i < _ssidList.size(); i++)
   {
@@ -445,7 +474,8 @@ void routerConnect()
       break;
     WiFi.begin(_ssidList[i].c_str(), _passwordList[i].c_str());
     SerialPrint("i", "WIFI", "ssid connect: " + _ssidList[i]);
-    SerialPrint("i", "WIFI", "pass connect: " + _passwordList[i]);
+    if (wifiPasswordTestingEnabled())
+      printWifiPasswordToSerial(F("pass connect: "), _passwordList[i]);
     while (--triesOne && WiFi.status() != WL_CONNECTED)
     {
 //            SerialPrint("i", "WIFI", ": " + String((int)WiFi.status()));
