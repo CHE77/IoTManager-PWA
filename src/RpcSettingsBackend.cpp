@@ -1,5 +1,6 @@
 #include "RpcSettingsBackend.h"
 #include "RpcSettingsCommit.h"
+#include "LocalSettingsWriteGate.h"
 #include "RpcLocalSavePolicy.h"
 #include "EspFileSystem.h"
 #include <ArduinoJson.h>
@@ -79,9 +80,12 @@ struct FixedPaths {
 
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason) {
-    static bool uncertain = false;
-    reason = "OUTCOME_UNKNOWN_REBOOT_REQUIRED";
-    if (uncertain) return SettingsCommit::NotCommitted;
+    static LocalSettingsWriteGate gate;
+    if (!gate.available()) {
+        reason = gate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
+                                           "SETTINGS_WRITER_BUSY";
+        return SettingsCommit::NotCommitted;
+    }
     reason = "INVALID_PAYLOAD";
     if (!bytes || !length || length > maxSettings ||
         memchr(bytes,0,length)) return SettingsCommit::NotCommitted;
@@ -110,11 +114,23 @@ SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,c
             serializeJson(doc,candidate)!=n || candidate.length()!=n)
             return SettingsCommit::NotCommitted;
     }
+    LocalSettingsWriteGate::Lease lease(gate);
+    if (!lease.acquired()) {
+        reason = gate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
+                                           "SETTINGS_WRITER_BUSY";
+        return SettingsCommit::NotCommitted;
+    }
     FixedPaths storage;
     reason = "LIVE_SETTINGS_MISSING";
-    if (!storage.liveExists()) return SettingsCommit::NotCommitted;
+    if (!storage.liveExists()) {
+        lease.finish(SettingsCommit::NotCommitted);
+        return SettingsCommit::NotCommitted;
+    }
     reason = "STAGING_FILE_EXISTS";
-    if (storage.stageExists()) return SettingsCommit::NotCommitted;
+    if (storage.stageExists()) {
+        lease.finish(SettingsCommit::NotCommitted);
+        return SettingsCommit::NotCommitted;
+    }
     reason = "STAGE_WRITE_OR_VERIFY_FAILED";
     const auto result = commitSettings(storage,
         reinterpret_cast<const uint8_t*>(candidate.c_str()),candidate.length());
@@ -123,9 +139,9 @@ SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,c
         onFlashWrite();
         reason = "COMMITTED_VERIFIED";
     } else if (result == SettingsCommit::Unknown) {
-        uncertain = true;
         reason = "PROMOTE_OR_READBACK_UNKNOWN";
     }
+    lease.finish(result);
     return result;
 }
 #endif
