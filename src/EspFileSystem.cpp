@@ -1,5 +1,6 @@
 #include "EspFileSystem.h"
 #include "Global.h"
+#include "LocalSettingsMode.h"
 #if defined(esp32c6_4mb) || defined(esp32c6_8mb)
 #include "esp_mac.h"
 #endif
@@ -38,6 +39,10 @@ void globalVarsSync()
 
 void syncSettingsFlashJson()
 {
+    if (!iotm_rpc::legacyUncoordinatedWritesAllowed()) {
+        SerialPrint(F("E"), F("FS"), F("Legacy settings sync disabled in transaction test mode"));
+        return;
+    }
     writeFile(F("settings.json"), settingsFlashJson);
 }
 

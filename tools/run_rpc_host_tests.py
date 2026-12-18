@@ -14,6 +14,7 @@ CPP = (
     'rpc_key_proof', 'rpc_session_keys', 'rpc_mqtt_tls_policy',
     'rpc_device_info_refresh', 'rpc_settings_disk', 'rpc_local_save_policy',
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
+    'local_settings_mode_policy',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys'}
@@ -38,13 +39,17 @@ def main():
             try:
                 source = root / 'tests' / 'host'
                 if name in CPP:
-                    out = str(Path(work) / name)
-                    cmd = [os.environ.get('CXX', 'g++'), *flags,
-                           str(source / (name + '_test.cpp')), '-o', out]
-                    if name in CRYPTO:
-                        cmd += ['-lcrypto']
-                    subprocess.run(cmd, check=True, timeout=120)
-                    subprocess.run([out], check=True, timeout=30)
+                    variants = (('default', []),
+                                ('transaction', ['-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1'])) \
+                        if name == 'local_settings_mode_policy' else (('', []),)
+                    for variant, extra_flags in variants:
+                        out = str(Path(work) / (name + variant))
+                        cmd = [os.environ.get('CXX', 'g++'), *flags, *extra_flags,
+                               str(source / (name + '_test.cpp')), '-o', out]
+                        if name in CRYPTO:
+                            cmd += ['-lcrypto']
+                        subprocess.run(cmd, check=True, timeout=120)
+                        subprocess.run([out], check=True, timeout=30)
                 else:
                     subprocess.run([sys.executable, str(source / (name + '_test.py'))],
                                    check=True, timeout=30)

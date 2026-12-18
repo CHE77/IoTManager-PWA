@@ -55,3 +55,29 @@ uncertain outcome, existing staging file, and shared-gate behavior.
 It is not an ArduinoJson, filesystem, heap, or hardware test. Confirm the
 execution context of all writers and actual MCU builds before broader
 integration. The release identifier is intentionally unchanged.
+
+## Increment C (candidate): keep the lab write boundary explicit
+
+The old settings-sync helper and legacy updater/restore sequence are not
+coordinated by the transactional writer. In the opt-in reviewed local
+transaction mode, the sync helper refuses direct persistence and the
+legacy update entry and independently declared updater/restore helpers
+refuse the operation before changing files or starting the update. The
+default profile retains the existing behavior. The setting is not a
+general filesystem sandbox or a way to bypass firmware authentication.
+
+The legacy updater may replace the entire filesystem, so its restore
+sequence is deliberately not redirected to a live-file-only transaction.
+While testing this mode, use local firmware-only development uploads
+after a backup; do not upload the filesystem or perform a full erase.
+Do not treat this restriction as completion of update recovery. The
+existing AP settings save and legacy WS path remain governed by their
+previous mode checks. SoftRTC uses the reviewed transaction in this mode.
+
+The host runner now compiles the mode-policy test both with the default
+flag and explicit opt-in. This checks the real compile-time policy but
+does not compile or exercise the MCU updater itself. Review other
+potential writers and execution contexts, verify both board builds,
+and measure heap before any broader rollout. No remote-admin change.
+Release identifier remains unchanged pending actual builds and hardware
+validation; the full pre.10 release is not claimed.

@@ -1,12 +1,7 @@
 #pragma once
 #include "RpcRenameTransaction.h"
 #include "RpcSettingsCommit.h"
-#ifndef IOTM_RPC_LOCAL_SETTINGS_TRANSACTION
-#define IOTM_RPC_LOCAL_SETTINGS_TRANSACTION 0
-#endif
-#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION != 0 && IOTM_RPC_LOCAL_SETTINGS_TRANSACTION != 1
-#error "Invalid local settings transaction flag"
-#endif
+#include "LocalSettingsMode.h"
 
 namespace iotm_rpc {
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1

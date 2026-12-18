@@ -1,8 +1,13 @@
 #include "UpgradeFirm.h"
+#include "LocalSettingsMode.h"
 
 updateFirm update;
 
 void upgrade_firmware(int type, String path) {
+    if (!iotm_rpc::legacyUncoordinatedWritesAllowed()) {
+        SerialPrint(F("E"), F("Update"), F("Legacy updater disabled in transaction test mode"));
+        return;
+    }
     if (path == ""){
         path = getBinPath();   
     }
@@ -38,6 +43,10 @@ void upgrade_firmware(int type, String path) {
 }
 
 bool upgradeFS(String path) {
+    if (!iotm_rpc::legacyUncoordinatedWritesAllowed()) {
+        SerialPrint(F("E"), F("Update"), F("Legacy filesystem update disabled in transaction test mode"));
+        return false;
+    }
     bool ret = false;
 #ifndef LIBRETINY   
     WiFiClient wifiClient;
@@ -80,6 +89,10 @@ bool upgradeFS(String path) {
 }
 
 bool upgradeBuild(String path) {
+    if (!iotm_rpc::legacyUncoordinatedWritesAllowed()) {
+        SerialPrint(F("E"), F("Update"), F("Legacy firmware update disabled in transaction test mode"));
+        return false;
+    }
     bool ret = false;
 #ifndef LIBRETINY     
     WiFiClient wifiClient;
@@ -170,6 +183,10 @@ void putUserDataToRam() {
 }
 
 void saveUserDataToFlash() {
+    if (!iotm_rpc::legacyUncoordinatedWritesAllowed()) {
+        SerialPrint(F("E"), F("Update"), F("Legacy restore disabled in transaction test mode"));
+        return;
+    }
     writeFile("/config.json", update.configJson);
     writeFile("/settings.json", update.settingsFlashJson);
     writeFile("/layout.json", update.layoutJson);
