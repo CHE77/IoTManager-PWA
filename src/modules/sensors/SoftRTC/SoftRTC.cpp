@@ -5,6 +5,7 @@
 #include "classes/IoTItem.h"
 #include "NTP.h"
 #include "WsServer.h"
+#include "RpcSettingsBackend.h"
 
 // Подключаем нужные заголовочные файлы в зависимости от платформы
 #ifdef ESP8266
@@ -229,6 +230,10 @@ private:
     time_t lastUnixTime = 0;
     // time_t _timeZoneSeconds;
     int _timezone = 0;
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    bool _timezoneSaveAttempted = false;
+    uint32_t _lastTimezoneSaveAttempt = 0;
+#endif
     int lastSyncStatus = 0;
     time_t before = 0;
     unsigned long startMillis = 0; // Сохраняем текущее время в миллисекундах
@@ -497,8 +502,25 @@ public:
 
             if (newTimeZone != _timezone)
             {
-                jsonWriteInt_(settingsFlashJson, F("timezone"), isDST ? _summerTime : _winterTime);
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+                const uint32_t now = static_cast<uint32_t>(millis());
+                // Limit automatic retries after failures; unsigned subtraction
+                // remains correct across millis() wraparound.
+                if (_timezoneSaveAttempted && now - _lastTimezoneSaveAttempt < 300000UL)
+                    return {};
+                _timezoneSaveAttempted = true;
+                _lastTimezoneSaveAttempt = now;
+                const char* reason = nullptr;
+                if (iotm_rpc::saveLocalTimezoneTransaction(newTimeZone,reason) !=
+                    iotm_rpc::SettingsCommit::Committed) {
+                    SerialPrint("E", F("SoftRTC"), F("Timezone save not verified"));
+                    return {};
+                }
+                _timezoneSaveAttempted = false;
+#else
+                jsonWriteInt_(settingsFlashJson, F("timezone"), newTimeZone);
                 syncSettingsFlashJson();
+#endif
                 _timezone = newTimeZone;
 
                 if (newTimeZone == _summerTime)

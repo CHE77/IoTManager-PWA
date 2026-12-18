@@ -13,6 +13,9 @@ namespace iotm_rpc {
 // Only called by the existing, explicitly authenticated local WS save handler.
 // No network RPC caller. Unknown commit outcome blocks further saves this boot.
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason);
+// Internal SoftRTC UTC-offset update in the reviewed local transaction mode.
+// No network entry point; shares the same cooperative local writer gate.
+SettingsCommit saveLocalTimezoneTransaction(int timezone,const char*& reason);
 #endif
 // Local filesystem adapter, intentionally not connected to a network or UI.
 // Requires all settings writers to be excluded by the caller. The caller

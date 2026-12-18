@@ -1,6 +1,7 @@
 #include "RpcSettingsBackend.h"
 #include "RpcSettingsCommit.h"
 #include "LocalSettingsWriteGate.h"
+#include "LocalSettingsPublication.h"
 #include "RpcLocalSavePolicy.h"
 #include "EspFileSystem.h"
 #include <ArduinoJson.h>
@@ -79,11 +80,73 @@ struct FixedPaths {
 } // namespace
 
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+namespace {
+// Only the reviewed cooperative local save paths use this gate.
+// It is not a cross-task or cross-core lock.
+LocalSettingsWriteGate localSettingsGate;
+
+const char* localWriterUnavailableReason() {
+    return localSettingsGate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
+                                                  "SETTINGS_WRITER_BUSY";
+}
+
+bool serializeLocalSettings(DynamicJsonDocument& doc, String& out) {
+    const size_t n = measureJson(doc);
+    return !doc.overflowed() && n && n <= maxSettings && out.reserve(n+1) &&
+           serializeJson(doc,out)==n && out.length()==n;
+}
+
+// Both candidates are completely prepared before the first flash write.
+// For a full local UI save, durable and active refer to the same String.
+// A narrow local edit can preserve separate persistent and runtime fields.
+SettingsCommit commitLocalPrepared(String& durable, String& active,
+                                   bool skipIdentical,
+                                   LocalSettingsWriteGate::Lease& lease,
+                                   const char*& reason) {
+    FixedPaths storage;
+    reason = "LIVE_SETTINGS_MISSING";
+    if (!storage.liveExists()) {
+        lease.finish(SettingsCommit::NotCommitted);
+        return SettingsCommit::NotCommitted;
+    }
+    reason = "STAGING_FILE_EXISTS";
+    if (storage.stageExists()) {
+        lease.finish(SettingsCommit::NotCommitted);
+        return SettingsCommit::NotCommitted;
+    }
+    reason = "STAGE_WRITE_OR_VERIFY_FAILED";
+    const auto result = persistPreparedLocalSettings(storage,
+        reinterpret_cast<const uint8_t*>(durable.c_str()),durable.length(),
+        skipIdentical,[&](bool wroteFlash) {
+            settingsFlashJson = std::move(active);
+            if (wroteFlash) onFlashWrite();
+            reason = wroteFlash ? "COMMITTED_VERIFIED" : "UNCHANGED_VERIFIED";
+        });
+    if (result == SettingsCommit::Unknown)
+        reason = "PROMOTE_OR_READBACK_UNKNOWN";
+    lease.finish(result);
+    return result;
+}
+
+bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
+    // Keep unrelated persisted data and runtime-only fields separately.
+    // Reuse one bounded JSON allocation; neither snapshot is changed in place.
+    DynamicJsonDocument doc(documentCapacity);
+    if (!loadSettings(doc)) return false;
+    doc["timezone"] = timezone;
+    if (!serializeLocalSettings(doc,durable)) return false;
+    doc.clear();
+    if (!settingsFlashJson.length() || settingsFlashJson.length() > maxSettings ||
+        deserializeJson(doc,settingsFlashJson) || doc.overflowed() ||
+        !doc.is<JsonObject>()) return false;
+    doc["timezone"] = timezone;
+    return serializeLocalSettings(doc,active);
+}
+} // namespace
+
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason) {
-    static LocalSettingsWriteGate gate;
-    if (!gate.available()) {
-        reason = gate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
-                                           "SETTINGS_WRITER_BUSY";
+    if (!localSettingsGate.available()) {
+        reason = localWriterUnavailableReason();
         return SettingsCommit::NotCommitted;
     }
     reason = "INVALID_PAYLOAD";
@@ -114,35 +177,31 @@ SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,c
             serializeJson(doc,candidate)!=n || candidate.length()!=n)
             return SettingsCommit::NotCommitted;
     }
-    LocalSettingsWriteGate::Lease lease(gate);
+    LocalSettingsWriteGate::Lease lease(localSettingsGate);
     if (!lease.acquired()) {
-        reason = gate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
-                                           "SETTINGS_WRITER_BUSY";
+        reason = localWriterUnavailableReason();
         return SettingsCommit::NotCommitted;
     }
-    FixedPaths storage;
-    reason = "LIVE_SETTINGS_MISSING";
-    if (!storage.liveExists()) {
+    return commitLocalPrepared(candidate,candidate,false,lease,reason);
+}
+
+SettingsCommit saveLocalTimezoneTransaction(int timezone,const char*& reason) {
+    // This internal SoftRTC path changes only the integer UTC offset.
+    // It is not an RPC or a general-purpose settings mutation interface.
+    reason = "INVALID_TIMEZONE";
+    if (timezone < -12 || timezone > 14) return SettingsCommit::NotCommitted;
+    LocalSettingsWriteGate::Lease lease(localSettingsGate);
+    if (!lease.acquired()) {
+        reason = localWriterUnavailableReason();
+        return SettingsCommit::NotCommitted;
+    }
+    String durable, active;
+    reason = "TIMEZONE_PREPARATION_FAILED";
+    if (!prepareTimezoneCandidates(timezone,durable,active)) {
         lease.finish(SettingsCommit::NotCommitted);
         return SettingsCommit::NotCommitted;
     }
-    reason = "STAGING_FILE_EXISTS";
-    if (storage.stageExists()) {
-        lease.finish(SettingsCommit::NotCommitted);
-        return SettingsCommit::NotCommitted;
-    }
-    reason = "STAGE_WRITE_OR_VERIFY_FAILED";
-    const auto result = commitSettings(storage,
-        reinterpret_cast<const uint8_t*>(candidate.c_str()),candidate.length());
-    if (result == SettingsCommit::Committed) {
-        settingsFlashJson = std::move(candidate);
-        onFlashWrite();
-        reason = "COMMITTED_VERIFIED";
-    } else if (result == SettingsCommit::Unknown) {
-        reason = "PROMOTE_OR_READBACK_UNKNOWN";
-    }
-    lease.finish(result);
-    return result;
+    return commitLocalPrepared(durable,active,true,lease,reason);
 }
 #endif
 
