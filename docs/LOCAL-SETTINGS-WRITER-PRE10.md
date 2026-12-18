@@ -81,3 +81,25 @@ potential writers and execution contexts, verify both board builds,
 and measure heap before any broader rollout. No remote-admin change.
 Release identifier remains unchanged pending actual builds and hardware
 validation; the full pre.10 release is not claimed.
+
+## Increment D: ESP8266 build checkpoint (user report, 2026-12-18)
+
+Code revision: 4473e935fb0fde0c046212a55887d65407dcfab1.
+On ASUS, the user reported 21/21 host suites passing with the system
+Python, and a successful esp8266_4mb test-profile build through binary
+generation. Both existing opt-in flags, IOTM_RPC_KEY_PROOF=1 and
+IOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1, were present.
+
+| Metric | Used | Capacity | Utilization |
+| --- | ---: | ---: | ---: |
+| Static RAM (build report) | 46888 B | 81920 B | 57.2% |
+| Program Flash (build report) | 556987 B | 1044464 B | 53.3% |
+
+The reported SDK elf2bin.py emits Python SyntaxWarning messages but
+continues generating the binary. The build report is not a measurement
+of runtime heap, largest free block or transactional peak allocation.
+ESP32 compilation, physical ESP8266 boot, verified authenticated local
+save and persistence after an ordinary reboot still require evidence.
+Interrupted-write and power-loss recovery remain unverified. Use
+backed-up test hardware with safe loads, firmware-only local upload,
+and keep remote administration disabled. No release version change.
