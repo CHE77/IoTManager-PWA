@@ -1,11 +1,12 @@
 {
   "name": "iotmanager-svelte-reconstruction",
-  "version": "0.15.2-beta.1-client.3",
+  "version": "0.15.2-beta.1-client.4",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5174 --strictPort",
     "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "test": "node --test tests/*.test.js",
     "compare:layout": "node scripts/compare-layout.mjs",
     "docs": "node scripts/docs.mjs",

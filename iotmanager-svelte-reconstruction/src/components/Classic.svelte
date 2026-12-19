@@ -1,6 +1,6 @@
 <script>
  import {onMount,onDestroy} from 'svelte';
- import {normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
+ import {rememberClassicHeartbeat,normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
@@ -69,6 +69,10 @@
    if(p.kind==='heartbeat'&&after!==before&&after?.needsSync&&!probe)nextProbeAt=Math.min(nextProbeAt,Date.now()+1000);
    if(pending&&pending.device===event.device&&p.kind==='heartbeat'&&before?.heartbeat&&before.heartbeat.session!==after?.heartbeat?.session)finishControl('unknown','MQTT-сессия контроллера изменилась. Результат неизвестен.');
    if((classicLivePacket(p)||p.kind==='info'||p.kind==='heartbeat')&&fleet.has(event.device)&&sameClassicScope(savedProfile,activeScope)&&!savedProfile?.devices.some(d=>d.id===event.device))rememberDevices([event.device]);
+   if(p.kind==='heartbeat'&&after?.heartbeat===p.value&&savedName&&import.meta.env.IOTM_PWA&&import.meta.env.PROD){
+    try{rememberClassicHeartbeat(localStorage,savedName,activeScope,event.device,p.value,after.heartbeatAt);}
+    catch{profileNotice='Не удалось сохранить время и показатели heartbeat для просмотра без сети.';}
+   }
    if(discovery&&!fleet.has(selected)&&fleet.has(event.device))selected=event.device;
    if(pending&&pending.device===event.device){
     if(p.kind==='state'&&p.value==='offline')finishControl('unknown','Контроллер сообщил offline. Результат неизвестен.');
@@ -94,6 +98,11 @@
   timer=setTimeout(()=>{if(e!==epoch||probe!==round)return;fleet=pruneClassicCharts(finishClassicProbe(fleet,round.startedAt,round.responded),round.layoutStarted);probe=null;loading=false;notice=round.responded.size?'Получены свежие данные от '+round.responded.size+' контролл. Полнота набора не гарантирована.':'Нет свежих ответов на HELLO. Проверьте ESP и ACL.';},CLASSIC_PROBE_WINDOW);
   try{client.publish(opts.prefix,'HELLO',{qos:0,retain:false},err=>{if(e!==epoch||probe!==round)return;if(err)failed();});}catch{failed();}
  }
+ function resume(){
+  if(document.visibilityState!=='visible'||!ready||!client?.connected)return;
+  fleet=tickClassicHeartbeat(fleet);
+  if(Date.now()>=nextProbeAt)refresh(true);
+ }
  function control(id,value){
   if(!ready||!client?.connected||loading||pending||requiresRefresh)return;
   const activeEntry=fleet.get(activeOpts?.id);if(activeEntry?.needsSync)return;
@@ -107,7 +116,8 @@
  function selectDevice(next){if(pending||next===selected)return;controlNotice='';selected=next;}
  onDestroy(disconnect);
 </script>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.3</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<svelte:document on:visibilitychange={resume}/>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.4</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -171,4 +181,12 @@
 .device-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.35rem 1rem;margin:.5rem 0;}
 .device-info dt{font-weight:500;overflow-wrap:anywhere;}
 .device-info dd{margin:0;overflow-wrap:anywhere;}
+header{height:auto;min-height:48px;flex-wrap:wrap;padding-block:8px}
+main{overflow-wrap:anywhere}
+@media(max-width:639px){
+ header{gap:4px 10px}
+ header strong{width:100%}
+ main :global(button){min-height:44px;margin-block:3px}
+ main :global(.setting-row input),main :global(.setting-row select){min-height:42px;min-width:0;font-size:16px}
+}
 </style>

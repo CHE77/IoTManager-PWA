@@ -1,0 +1,40 @@
+# MQTT PWA — client.4
+
+Run npm run build and npm run preview in iotmanager-svelte-reconstruction.
+Open http://127.0.0.1:4173/?mode=mqtt-classic on that computer. For other
+devices deploy dist at the root of a dedicated HTTPS origin and use WSS.
+Serve sw.js and index.html with revalidation. Keep the same origin across
+updates. The local preview and Vite development server are different
+origins with separate browser profiles. They do not transfer credentials.
+
+The installed app starts in direct MQTT mode. The current local ESP,
+Classic and Web Lab adapters remain available in their respective modes.
+The worker is registered only by the production MQTT screen. It intercepts
+only the exact launch navigation and allowlisted build assets. No fallback
+for arbitrary URLs, proxy paths or configuration responses. The worker
+verifies asset digests on install, waits for existing windows to close,
+and removes only superseded shell caches on activation. No reload during
+an operation. No background commands, automatic reconnect or replay.
+The separate embedded bundle has no service worker.
+
+Saved profiles may retain a small display-only heartbeat preview per
+known device at most once per 30 seconds. Only receipt time, uptime and
+optional heap are retained. Live state always starts empty. Forgetting
+a device, deleting its profile or changing connection scope drops that
+preview. When the browser reports offline, the MQTT session closes and
+a read-only view shows the selected profile's stale previews. Reconnect
+explicitly on return. A broker outage with a working network still uses
+the normal broker-lost indication. A foregrounded connected client asks
+for fresh data when the HELLO interval permits. The browser may suspend
+a hidden app.
+
+## Verification
+
+Run npm test and npm run build. In a clean browser profile, open launch
+online once and wait for the worker to activate. Check installability,
+offline reload, read-only previews, manual reconnection and update notice.
+The local Chrome smoke test used a disposable profile, emulated network
+loss, 360/768/1366 px viewports, keyboard focus and a second worker version.
+A separate mock MQTT transport checked 20 reconnects, late messages and
+one HELLO per connection. No real broker, device, phone installation or
+production HTTPS deployment was tested.

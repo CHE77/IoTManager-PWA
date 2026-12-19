@@ -1,0 +1,17 @@
+{
+  "id": "/?mode=mqtt-classic",
+  "name": "IoT Manager",
+  "short_name": "IoT Manager",
+  "description": "Контроллеры, виджеты и состояние подключения MQTT",
+  "lang": "ru",
+  "start_url": "/?mode=mqtt-classic",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#103b46",
+  "background_color": "#f7f8f9",
+  "icons": [
+    {"src": "/iot-192.png", "type": "image/png", "sizes": "192x192"},
+    {"src": "/iot-512.png", "type": "image/png", "sizes": "512x512"},
+    {"src": "/iot-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"}
+  ]
+}
