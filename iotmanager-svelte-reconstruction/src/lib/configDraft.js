@@ -51,7 +51,10 @@ function validateRows(source,config){
   }
   if(row.widget&&row.widget!=='nil'){
    const matches=source.widgets.filter(w=>w.name===row.widget);
-   if(matches.length!==1||!matches[0].widget)fail('Виджет отсутствует или неоднозначен в каталоге.');
+   if(matches.length!==1||typeof matches[0].widget!=='string'||!matches[0].widget||matches[0].widget==='nil')
+    fail('Виджет отсутствует или неоднозначен в каталоге.');
+   if(matches[0].widget==='chart'&&matches[0].type!=='bar'&&ids.has(row.id+'-date'))
+    fail('Совпадают адреса поля даты графика и другого элемента.');
   }
   if(row.subtype==='Loging'&&Object.hasOwn(row,'logid')&&(!ids.has(row.logid)||row.id===row.logid))
    fail('Укажите другой существующий элемент в logid.');
@@ -67,7 +70,7 @@ function labLayout(source,config){
   old.set(row.topic,row);
  }
  const rows=config.map(x=>({page:'',descr:'',series1:'',series2:'',series3:'',...x}));
- const layout=makeLayout(rows,source.widgets,source.settings,source.layout);
+ const layout=makeLayout(rows.filter(x=>x.widget),source.widgets,source.settings,source.layout);
  const seen=new Set();
  return layout.map(row=>{
   if(seen.has(row.topic))throw Error('Совпадают адреса виджетов. Проверьте ID и поля даты графиков.');
@@ -102,17 +105,51 @@ export function preparePayload(source,candidate,id){
   config:candidate.config,layout:candidate.layout,scenario:candidate.scenario};
 }
 
-export function reviewDraft(source,draft){
+function draftLayout(source,draft){
  if(!Number.isSafeInteger(source.revision)||source.revision<0||!Array.isArray(source.layout))
   throw Error('Для записи необходим исходный снимок с ревизией.');
  if(typeof draft.scenario!=='string')throw Error('Сценарий должен быть текстом.');
  const config=cleanConfig(draft.config),scenario=draft.scenario;
  const previous=cleanConfig(source.config);
- if(same(previous,config)&&source.scenario===scenario)throw Error('Изменений нет. Запись не требуется.');
  validateRows(source,config);
  if(!same(labLayout(source,previous),source.layout))
   throw Error('Исходная раскладка отличается от каталога. Автоматическая перезапись отменена.');
  const layout=labLayout(source,config);
+ return {config,scenario,layout,previous};
+}
+
+// Only the presentation fields needed by an empty, disconnected Widget.
+// Never pass the live topic, status, send payload, options or extension bag.
+function previewPanel(config,layout){
+ const ids=new Set(config.filter(item=>item.widget&&item.widget!=='nil').map(item=>item.id));
+ const dates=new Map(layout.filter(w=>w.widget==='chart'&&w.type!=='bar').map(w=>[w.topic+'-date',w.topic.split('/').pop()]));
+ const pages=new Map();
+ for(const row of layout){
+  const id=row.topic.split('/').pop();
+  const page=row.page||'Без вкладки';
+  if(!pages.has(page))pages.set(page,[]);
+  const widget={topic:id};
+  for(const key of ['widget','name','descr','label','type','after','min','max','k','semicircle']){
+   if(['string','number','boolean'].includes(typeof row[key]))widget[key]=row[key];
+  }
+  // A chart date is the only generated control without its own config ID.
+  const date=dates.has(row.topic);
+  if(date?ids.has(id)||row.type!=='date':!ids.has(id))throw Error('Неоднозначная привязка виджета.');
+  pages.get(page).push({id:date?dates.get(row.topic):id,date,widget});
+ }
+ return {pages:[...pages.keys()].sort().map(name=>({name,rows:pages.get(name)})),
+  count:layout.length,hidden:config.filter(item=>!item.widget||item.widget==='nil').map(item=>item.id)};
+}
+
+export function previewDraft(source,draft){
+ const {config,layout,previous}=draftLayout(source,draft);
+ const panel=previewPanel(config,layout),original=previewPanel(previous,source.layout);
+ return {draft:panel,original:same(panel,original)?null:original};
+}
+
+export function reviewDraft(source,draft){
+ const {config,scenario,layout,previous}=draftLayout(source,draft);
+ if(same(previous,config)&&source.scenario===scenario)throw Error('Изменений нет. Запись не требуется.');
  const candidate={config,scenario,layout};
  const length=bytes(message('/txprepare',preparePayload(source,candidate,'0'.repeat(36))));
  if(length>labFrameLimit)throw Error('Снимок и изменения превышают лимит Web Lab в 2 МиБ.');

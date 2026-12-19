@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeLayout} from '../src/lib/config.js';
 import {baseline,makeBackup} from '../src/lib/diagnostics.js';
-import {newDraft,reviewDraft,readLabSnapshot,modifierValue,labFrameLimit,preparePayload} from '../src/lib/configDraft.js';
+import {newDraft,previewDraft,reviewDraft,readLabSnapshot,modifierValue,labFrameLimit,preparePayload} from '../src/lib/configDraft.js';
 import {LabTransport} from '../src/lib/transport.js';
 import {message} from '../src/lib/protocol.js';
 
@@ -78,6 +78,67 @@ test('invalid or lossy configurations never reach review',()=>{
  draft.config[0].page='Дача';
  source.layout[0].descr='Changed separately';
  assert.throws(()=>reviewDraft(source,draft),/раскладка/);
+});
+
+test('preview is disconnected, omits private fields and permits an unchanged layout',()=>{
+ const source=fixture();
+ Object.assign(source.layout[0],{status:'private',send:'private',options:['private']});
+ const draft=newDraft(source);
+ draft.scenario='private';
+ const snapshot=structuredClone({source,draft});
+ const result=previewDraft(source,draft);
+ assert.equal(result.original,null);
+ assert.equal(result.draft.count,3);
+ const rows=result.draft.pages[0].rows;
+ assert.deepEqual(rows.map(r=>[r.id,r.date,r.widget.topic]),[['a',false,'a'],['b',false,'b'],['b',true,'b-date']]);
+ assert.doesNotMatch(JSON.stringify(result),/private|vendor|extra|extension|Test|LAB/);
+ rows[0].widget.descr='Changed';
+ assert.deepEqual({source,draft},snapshot);
+ assert.throws(()=>reviewDraft(source,newDraft(source)),/Изменений нет/);
+});
+
+test('preview follows review order, preserves metadata and groups moved widgets by page',()=>{
+ const source=fixture(),draft=newDraft(source);
+ draft.config[0].page='';
+ draft.config[1].page='Дача';
+ draft.config[1].descr='History';
+ const {draft:panel,original}=previewDraft(source,draft);
+ const review=reviewDraft(source,draft);
+ assert.deepEqual(original.pages.map(p=>p.name),['Дом']);
+ assert.deepEqual(panel.pages.map(p=>p.name),['Без вкладки','Дача']);
+ assert.deepEqual(panel.pages[1].rows.map(r=>r.widget.descr),['History','History']);
+ assert.deepEqual(panel.pages.flatMap(p=>p.rows.map(r=>r.widget.topic)),review.layout.map(w=>w.topic.split('/').pop()));
+ assert.equal(review.layout[0].vendor.key,'keep');
+});
+
+test('empty and hidden items are distinct and a normal ID ending in -date is not a chart date',()=>{
+ const source=fixture(),draft=newDraft(source);
+ draft.config=[];
+ assert.deepEqual(previewDraft(source,draft).draft,{pages:[],count:0,hidden:[]});
+ draft.config=[{...source.config[0],widget:'nil'},{...source.config[0],id:'new-date'}];
+ const panel=previewDraft(source,draft).draft;
+ assert.deepEqual(panel.hidden,['a']);
+ assert.equal(panel.pages[0].rows[0].date,false);
+ assert.equal(panel.pages[0].rows[0].id,'new-date');
+ draft.config[1].widget='';
+ assert.equal(previewDraft(source,draft).draft.count,0);
+});
+
+test('preview and review reject broken references and reserved date IDs even on hidden rows',()=>{
+ const source=fixture(),draft=newDraft(source);
+ for(const build of [previewDraft,reviewDraft]){
+  draft.config=[...source.config,{...source.config[0],id:'b-date',widget:'nil'}];
+  assert.throws(()=>build(source,draft),/адреса/);
+  draft.config=[source.config[1]];
+  assert.throws(()=>build(source,draft),/logid/);
+  draft.config=[{...source.config[0],widget:'missing'}];
+  assert.throws(()=>build(source,draft),/Виджет/);
+ }
+ draft.config=[...source.config,{...source.config[0],id:'b-date',widget:'nil'}];
+ source.widgets[1].type='bar';
+ source.layout=makeLayout(source.config,source.widgets,source.settings);
+ assert.equal(previewDraft(source,draft).draft.count,2);
+ assert.equal(reviewDraft(source,draft).layout.length,2);
 });
 
 test('modifier parsing preserves primitive types and nested JSON',()=>{

@@ -1,21 +1,29 @@
 <script>
  import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
- import {newDraft,reviewDraft,labFrameLimit} from '../lib/configDraft.js';
+ import {newDraft,reviewDraft,previewDraft,labFrameLimit} from '../lib/configDraft.js';
+ import DraftPreview from './DraftPreview.svelte';
  import DraftReview from './DraftReview.svelte';
  import {TEST_SCENARIO} from '../lib/scenarioTest.js';
  import {isTestTemplate,isTestBase} from '../lib/espConfigWrite.js';
  export let model;export let physicalTest=false;export let readOnly=false;export let onSave;export let onReload;export let onOrder;export let busy=false;export let dirty=false;export let onDirty=()=>{};
  let counter=0;const rowKey=()=>globalThis.crypto?.randomUUID?.()||'row-'+(++counter);
  let choice='',importError='',rowKeys=[],lastModel,draft,review=null,reading=false;
- let invalid=new Set();
+ let invalid=new Set(),preview=null;
  function reset(source){
   draft=newDraft(source);
   rowKeys=draft.config.map(()=>rowKey());
   invalid=new Set();
   review=null;
+  preview=null;
   importError='';
  }
- function changed(){review=null;importError='';onDirty(true)}
+ function changed(){review=null;preview=null;importError='';onDirty(true)}
+ function showPreview(){
+  try{
+   importError='';
+   preview=previewDraft(model,draft);
+  }catch(e){importError=e.message}
+ }
  function validity(key,ok){
   if(ok)invalid.delete(key);else invalid.add(key);
   invalid=new Set(invalid);
@@ -74,6 +82,7 @@
    {#if physicalTest||readOnly}
     <button disabled={busy||readOnly||reading} on:click={()=>onSave(draft)}>{busy?'Сохранение…':'Подготовить запись'}</button>
    {:else}
+    <button disabled={busy||reading||invalid.size>0} aria-haspopup="dialog" on:click={showPreview}>Предпросмотр панели</button>
     <button class="check" disabled={busy||reading||!dirty||invalid.size>0} on:click={check}>Проверить изменения</button>
     <button disabled={busy||reading||!dirty} on:click={discard}>Отменить правки</button>
    {/if}
@@ -82,6 +91,9 @@
    <label class="file-button">Импорт конфигурации<input type="file" accept=".json,application/json,text/plain" disabled={busy||reading} on:change={upload}></label>
   </div>
  </Panel>
+{/if}
+{#if preview&&!physicalTest&&!readOnly}
+ <DraftPreview {preview} onClose={()=>preview=null}/>
 {/if}
 <style>
  .actions button,.actions .file-button{height:auto;min-height:44px}

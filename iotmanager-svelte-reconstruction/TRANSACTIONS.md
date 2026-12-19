@@ -13,6 +13,21 @@ WebSocket text commands `command|JSON`, reply binary `txresp|0012|JSON`. Errors 
 
 Preparation is in memory and connection-scoped, expires after 60 seconds. Commit requires unchanged revision. Server computes layout and compares supplied layout; malformed content and duplicate IDs rejected. Receipt digest covers prepared request (or undo request), not a digital signature. Snapshot is authoritative; the three exports are derived. Last 64 receipts are retained. Undo covers config/layout/scenario only. HTTP reads expose committed snapshot. Legacy WS writes remain for comparison with original UI; their compatibility does not add transaction capabilities to physical ESP.
 
+## I2 dashboard preview in client.9
+
+In the Web Lab configurator, open **Предпросмотр панели** with or without
+edits. Move a widget to a new page and compare **Черновик** with
+**Исходная панель**. Filter by page, then close with Escape. The draft
+stays in the editor. Hidden IDs are listed separately. A non-bar chart
+also has a date control bound to the chart ID. Its generated address
+must not collide with another item, even one without a widget.
+
+Preview uses the same validated layout as review. It passes only display
+fields and local IDs to disabled widgets, without live values, history,
+commands, scenario execution, or a transport. It shows the page layout
+and bindings, omitting custom styling and select options. Review still
+checks for changes and the serialized transaction size separately.
+
 ## I1 reviewed drafts in client.7
 
 Run the matching Web Lab simulator with a disposable state directory,
