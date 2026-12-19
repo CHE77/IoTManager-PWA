@@ -5,7 +5,7 @@ import {Readable} from 'node:stream';
 import {createLabReader} from '../lab/settingsReader.js';
 import {ownerCommand} from '../lab/ownerName.js';
 
-async function events(origin) {
+export async function events(origin) {
   const response = await fetch(origin+'/events',{signal:AbortSignal.timeout(80000)});
   assert.equal(response.status,200);
   const body = Readable.fromWeb(response.body);

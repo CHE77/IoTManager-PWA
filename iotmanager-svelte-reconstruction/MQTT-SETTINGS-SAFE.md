@@ -196,3 +196,31 @@ lost on page reload. The temporary device stores eight receipts.
 Confirmation covers the operation, while the name shown is current.
 An absent receipt cannot establish failure. Review the current name
 before making another change. The client never retries automatically.
+
+## H5 automatic browser check
+
+From the matching firmware checkout run
+
+```sh
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction --check-pwa
+```
+
+The launcher needs local google-chrome or chromium and the G11 lab
+dependencies. Use --with-pwa on tools/run_rpc_regression.py to include
+this check alongside the existing five groups. No preview server or
+physical controller is required.
+
+Two owner tabs open the same generation. The test confirms one edit,
+rejects the other and reads the committed name via the G11 channel.
+Only the test runner maps this verified name into synthetic /info on a
+separate loopback broker. The browser receives metadata through the
+normal Classic WebSocket connection. It must preserve the selected ID,
+display the name as text and keep controls unavailable without activity.
+The test restarts the simulated controller, supplies stale retained
+metadata, verifies a fresh update and reloads the production shell
+offline. The legacy device, alias and timestamped name must survive.
+
+The test uses an isolated Chrome profile and a temporary build. It
+does not change the installed app, saved profiles, production MQTT
+permissions or the interactive lab. The Classic fixture has loopback-only
+listeners with topic ACLs and no authentication. Use synthetic data only.

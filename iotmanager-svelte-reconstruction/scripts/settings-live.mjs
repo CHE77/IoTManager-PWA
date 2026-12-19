@@ -242,7 +242,12 @@ function stop() {
     server.closeAllConnections();
   }
 }
-if (process.argv[4] === '--check') {
+if (process.argv[4] === '--check-pwa') {
+  try {
+    const {checkPwa} = await import('./test-settings-pwa.mjs');
+    await checkPwa(project,owner,reader);
+  } finally { stop(); }
+} else if (process.argv[4] === '--check') {
   try {
     const {check} = await import('./test-settings-live.mjs');
     await check(owner,reader);
