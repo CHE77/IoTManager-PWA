@@ -93,6 +93,34 @@ and a verified broker policy rejecting retained publishes on request routes.
 Both default to false and are rechecked before releasing the snapshot.
 The authenticated envelope, sequence, lease and exact route remain required.
 
+## G4 — settingsSafe inner messages
+
+RpcSettingsProtocol.h and the Extended client's mqttSettingsSafe.js agree
+on the following inner messages. Use only within an authenticated private
+channel that covers direction, the exact topic, session and all message
+bytes. There is no plaintext MQTT entry point. Do not send these buffers
+directly. Actual channel overhead and board resource use still need measurement.
+
+| Direction | Exact route under `/<prefix>/<chipId>/rpc/v1/<principal>/settingsSafe` | Bytes |
+| --- | --- | --- |
+| Request | /get | 01 01, then a nonzero 32-bit sequence in network order |
+| Success | /reply | 01 81, same sequence, 32 bytes of public revision, then 1–223 bytes of G1 JSON |
+
+Each segment for prefix, chip ID and principal uses 1–100 ASCII letters,
+digits, underscores or hyphens. Both complete topics must fit 160 bytes.
+The principal is an opaque routing identifier assigned by the trusted
+authority. Resolve Target locally using the same binding as G2. Supply
+Incoming only after independent verification of the channel and route.
+The adapter must provide the exact topic length and G3 delivery result.
+No request can choose the response address or request additional fields.
+
+The request is exactly six bytes. The sequence is also the correlation
+ID within a session. Use a single sequence allocator across operations.
+Errors stay local and clear the reply. A future sender must deliver an
+allowed result immediately within the same verified session or discard it.
+The SHA-256 revision identifies the public JSON bytes only. The mandatory
+authentication layer remains responsible for origin and integrity.
+
 ## Verification and next gate
 
 Run /usr/bin/python3 tools/run_rpc_host_tests.py --case rpc_settings_snapshot
@@ -116,6 +144,11 @@ packets, single and multibyte remaining lengths, QoS 1 acknowledgements,
 retained data, replay, timeout, reconnect and an unchanged HELLO payload.
 The fixture supplies synthetic authority and envelope evidence. It exercises
 neither actual TLS nor a broker, production Classic handlers or the PWA.
+
+Run --case rpc_settings_protocol for G4. The matching client suite is
+tests/mqtt-settings-safe.test.js. Both use the same request and response
+bytes for a synthetic Cyrillic name. Repeat both suites after changes to
+the projection, route or message layout.
 
 Before exposing anything, verify a real transport with trusted delivery
 metadata, per-device and principal ACLs, local consent, session revocation

@@ -16,11 +16,11 @@ CPP = (
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
-    'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery',
+    'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
-               'rpc_mqtt_delivery')
+               'rpc_mqtt_delivery', 'rpc_settings_protocol')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
           'local_settings_littlefs', *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
