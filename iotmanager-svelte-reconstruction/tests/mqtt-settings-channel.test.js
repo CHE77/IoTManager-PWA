@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter, once} from 'node:events';
 import {createSettingsChannel} from '../src/lib/mqttSettingsChannel.js';
+import {attachSettingsTransport} from '../src/lib/mqttSettingsTransport.js';
 
 // Public offline fixtures shared with tests/host/rpc_settings_channel_test.cpp.
 const sequence = 0x01020304;
@@ -22,6 +24,94 @@ async function fixture() {
     qos: 0, retain: false, dup: false, bytes: Buffer.from(response, 'hex')};
   return {session, frame};
 }
+
+const ack = {sessionPresent: false, properties: {retainAvailable: false}};
+class Link extends EventEmitter {
+  connected = true;
+  options = {protocol: 'wss', protocolVersion: 5, clean: true, queueQoSZero: false, reconnectPeriod: 0};
+  sends = 0;
+  subscribe(topic, options, callback) {
+    this.grant = (qos = 0) => callback(null, [{topic, qos}]);
+  }
+  publish(topic, bytes, options, callback) {
+    this.sends++;
+    this.emit('sent', {topic, bytes, options});
+    callback(null);
+  }
+  end(force) {
+    assert.equal(force, true);
+    this.disconnecting = true;
+    this.connected = false;
+    this.emit('close');
+  }
+}
+
+test('G6 dedicated clean WSS, broker retain evidence and exact subscription required', async () => {
+  const {session} = await fixture();
+  for (const change of [{clean: false}, {protocol: 'ws'}, {protocolVersion: 4}, {queueQoSZero: true},
+    {reconnectPeriod: 1000}, {rejectUnauthorized: false}, {wsOptions: {rejectUnauthorized: false}}]) {
+    const link = new Link();
+    Object.assign(link.options, change);
+    assert.equal(attachSettingsTransport(link, ack, () => session), null);
+    assert.equal(link.listenerCount('message'), 0);
+  }
+  for (const invalid of [{}, {sessionPresent: false}, {...ack, sessionPresent: true},
+    {sessionPresent: false, properties: {retainAvailable: true}}])
+    assert.equal(attachSettingsTransport(new Link(), invalid, () => session), null);
+  const link = new Link();
+  const transport = attachSettingsTransport(link, ack, () => session);
+  assert.equal(await transport.read(sequence), null);
+  link.grant(128);
+  assert.equal(await transport.ready, false);
+  assert.equal(link.sends, 0);
+  assert.equal(link.connected, false);
+});
+
+test('G6 publishes once after SUBACK and accepts only the verified reply', async () => {
+  const {session, frame} = await fixture();
+  const link = new Link();
+  const transport = attachSettingsTransport(link, ack, () => session);
+  link.grant();
+  assert.ok(await transport.ready);
+  const sent = once(link, 'sent');
+  const pending = transport.read(sequence);
+  assert.equal(await transport.read(sequence + 1), null);
+  const [packet] = await sent;
+  assert.deepEqual(packet.options, {qos: 0, retain: false});
+  assert.equal(Buffer.from(packet.bytes).toString('hex'), request);
+  link.emit('message', frame.topic, frame.bytes, {...frame, retain: true});
+  link.emit('message', frame.topic, frame.bytes, frame);
+  assert.equal((await pending).name, 'Узел');
+  assert.equal(await transport.read(sequence), null);
+  assert.equal(link.sends, 1);
+  transport.close();
+  assert.equal(link.listenerCount('message'), 0);
+});
+
+test('G6 disconnect, revocation, missing SUBACK and timeout cannot queue a read', async () => {
+  for (const phase of ['close', 'offline', 'reconnect', 'revoke', 'timeout', 'no-grant']) {
+    const {session} = await fixture();
+    let active = session;
+    const link = new Link();
+    const transport = attachSettingsTransport(link, ack, () => active, 30);
+    if (phase === 'no-grant') {
+      assert.equal(await transport.ready, false);
+      link.grant();
+      assert.equal(await transport.read(sequence), null);
+    } else {
+      link.grant();
+      assert.ok(await transport.ready);
+      const read = transport.read(sequence);
+      if (phase === 'revoke') active = null;
+      else if (phase !== 'timeout') link.emit(phase);
+      assert.equal(await read, null);
+      assert.equal(await transport.read(sequence), null);
+    }
+    transport.close();
+    assert.equal(link.sends, phase === 'timeout' ? 1 : 0);
+    assert.equal(link.listenerCount('message'), 0);
+  }
+});
 
 test('G5 matches the firmware vector and consumes the authenticated response once', async () => {
   const {session, frame} = await fixture();

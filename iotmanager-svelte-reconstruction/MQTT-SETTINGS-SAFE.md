@@ -64,3 +64,25 @@ authenticated, and the outer sequence must equal the encrypted sequence.
 Use node --test tests/mqtt-settings-channel.test.js for the shared public
 fixture, cancellation and identity tests. See firmware
 docs/MQTT-RPC-SETTINGS-CHANNEL.md for the record layout.
+
+## G6 MQTT.js lab transport
+
+src/lib/mqttSettingsTransport.js takes ownership of a dedicated, connected
+WSS client for one authenticated session. It never attaches to Classic.
+The client must use MQTT 5 with clean sessions, no automatic reconnect and
+no QoS 0 queue. The adapter checks the broker's explicit retain prohibition
+and waits for an exact QoS 0 reply subscription before sending anything.
+Identity, ACLs and certificate verification must be enforced independently.
+
+Await ready, then read(sequence) for one read at a time. A timeout returns
+null and consumes the reserved sequence. Disconnects, connection errors
+and revocation cancel pending work. The caller must call close immediately
+on logout or loss of permission and supply a new connection and authenticated
+session after reconnect. The adapter never queues or retries a request.
+
+Unit tests run with npm test. For the real loopback broker test, run
+tools/run_rpc_mqtt_lab.py from the firmware checkout with this UI directory
+as the argument. The runner provisions disposable local certificates and
+launches scripts/test-settings-mqtt.mjs in Node. The test performs 42 reads
+over 21 connections and verifies observer isolation. It exercises the module
+outside the production UI. No browser or real-device enrollment is involved.
