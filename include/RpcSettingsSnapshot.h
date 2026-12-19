@@ -81,6 +81,7 @@ public:
     SettingsReadSession& operator=(const SettingsReadSession&) = delete;
     Result open(uint32_t durationMs);
     void close();
+    Result checkBinding(const ReadBinding& binding);
     Result read(const ReadRequest& request, SettingsSafe& output);
 
 private:

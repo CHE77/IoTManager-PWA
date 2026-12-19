@@ -468,6 +468,12 @@ Result SettingsReadSession::recheck(const ReadState& state) {
     return result;
 }
 
+Result SettingsReadSession::checkBinding(const ReadBinding& binding) {
+    const Result status = recheck(authority_.current());
+    if (status != Result::Allow) return status;
+    return binding_.matches(binding) ? Result::Allow : Result::Unauthorized;
+}
+
 Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& output) {
     output = SettingsSafe{};
     const auto state = authority_.current();
