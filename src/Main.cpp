@@ -97,6 +97,10 @@ void stopErrorMarker(int id) {
 #endif
 }
 
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+static bool settingsStartupAllowed = false;
+#endif
+
 void setup() {
 #if defined(esp32s2_4mb) || defined(esp32s3_16mb)
     USB.begin();
@@ -164,7 +168,13 @@ void setup() {
     iotm_rpc_selftest::run();
 #endif
 
-#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+    settingsStartupAllowed = iotm_rpc::recoverLocalSettingsAtBoot(settingsFsMounted);
+    if (!settingsStartupAllowed) {
+        stopErrorMarker(SETUPBASE_ERRORMARKER);
+        return;
+    }
+#elif IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
     iotm_rpc::inspectLocalSettingsRecoveryAtBoot(settingsFsMounted);
 #endif
     // синхронизация глобальных переменных с flash
@@ -364,6 +374,15 @@ void loop() {
 #if IOTM_RPC_LOCAL_ENROLLMENT == 1
     iotm_rpc::enrollment::localLoop(chipId.c_str());
     return;
+#elif IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+    if (!settingsStartupAllowed) {
+#ifdef ESP32
+        // Normal periodic service was deliberately not started.
+        esp_task_wdt_reset();
+#endif
+        delay(50);
+        return;
+    }
 #endif
 #if defined(WIFI_ASYNC)
     static bool udpFirstFlag = true;

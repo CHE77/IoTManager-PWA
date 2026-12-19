@@ -15,9 +15,23 @@ CPP = (
     'rpc_device_info_refresh', 'rpc_settings_disk', 'rpc_local_save_policy',
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
+    'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
-CRYPTO = {'rpc_key_proof', 'rpc_session_keys'}
+CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
+          'local_settings_recovery_backend', 'local_settings_littlefs'}
+BACKENDS = ('local_settings_backend', 'local_settings_recovery_backend')
+
+
+def littlefs_objects(src, work, sanitize):
+    objects = []
+    for unit in ('lfs', 'lfs_util'):
+        objects.append(str(Path(work) / (unit + '.o')))
+        subprocess.run([os.environ.get('CC', 'gcc'), '-std=c99', *sanitize,
+                        '-DLFS_NO_DEBUG', '-DLFS_NO_WARN', '-DLFS_NO_ERROR',
+                        '-c', str(src / (unit + '.c')), '-o', objects[-1]],
+                       check=True, timeout=120)
+    return objects
 
 
 def main():
@@ -34,15 +48,26 @@ def main():
     if 'ARDUINOJSON_SRC' in os.environ:
         json_dirs = [Path(os.environ['ARDUINOJSON_SRC'])]
     json_src = next((d for d in json_dirs if (d / 'ArduinoJson.h').is_file()), None)
-    if not json_src and 'local_settings_backend' in suites:
+    for backend in BACKENDS:
+        if json_src or backend not in suites:
+            continue
         if args.case or 'ARDUINOJSON_SRC' in os.environ:
             parser.error('set ARDUINOJSON_SRC to ArduinoJson 6.18.0/src')
-        print('SKIP local_settings_backend: set ARDUINOJSON_SRC to ArduinoJson 6.18.0/src')
-        suites.remove('local_settings_backend')
+        print(f'SKIP {backend}: set ARDUINOJSON_SRC to ArduinoJson 6.18.0/src')
+        suites.remove(backend)
+    core = Path(os.environ.get('PLATFORMIO_CORE_DIR', Path.home() / '.platformio'))
+    sdk = core / 'packages' / 'framework-arduinoespressif8266@3.30002.0'
+    lfs = Path(os.environ.get('LITTLEFS_SRC', sdk / 'libraries/LittleFS/lib/littlefs'))
+    if 'local_settings_littlefs' in suites and not (lfs / 'lfs.c').is_file():
+        if args.case or 'LITTLEFS_SRC' in os.environ:
+            parser.error('set LITTLEFS_SRC to the directory containing lfs.c and lfs_util.c')
+        print('SKIP local_settings_littlefs: set LITTLEFS_SRC to the SDK LittleFS sources')
+        suites.remove('local_settings_littlefs')
     flags = ['-std=c++11', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
              '-I' + str(root / 'include')]
-    if not args.no_sanitizers:
-        flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie']
+    sanitize = [] if args.no_sanitizers else [
+        '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie']
+    flags += sanitize
     failures = []
     with tempfile.TemporaryDirectory(prefix='iotm-rpc-tests-') as work:
         for name in suites:
@@ -52,15 +77,21 @@ def main():
                 if name in CPP:
                     variants = (('', []),)
                     opt_in = '-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1'
+                    recovery = '-DIOTM_RPC_LOCAL_SETTINGS_RECOVERY=1'
                     if name == 'local_settings_mode_policy':
-                        variants = (('default', []), ('transaction', [opt_in]))
-                    elif name == 'local_settings_backend':
-                        variants = (('', [opt_in, '-I' + str(source / 'settings_fakes'),
-                                          '-I' + str(json_src)]),)
+                        variants = (('default', []), ('transaction', [opt_in]),
+                                    ('recovery', [opt_in, recovery]))
+                    elif name in BACKENDS:
+                        extra = [opt_in, '-I' + str(source / 'settings_fakes'), '-I' + str(json_src)]
+                        if name == 'local_settings_recovery_backend':
+                            extra.append(recovery)
+                        variants = (('', extra),)
                     for variant, extra_flags in variants:
                         out = str(Path(work) / (name + variant))
                         cmd = [os.environ.get('CXX', 'g++'), *extra_flags, *flags,
                                str(source / (name + '_test.cpp')), '-o', out]
+                        if name == 'local_settings_littlefs':
+                            cmd += ['-I' + str(lfs), *littlefs_objects(lfs, work, sanitize)]
                         if name in CRYPTO:
                             cmd += ['-lcrypto']
                         subprocess.run(cmd, check=True, timeout=120)

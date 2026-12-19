@@ -538,12 +538,11 @@ String getContentType(String filename) {
    Read the given file from the filesystem and stream it back to the client
 */
 bool handleFileRead(String path) {
-#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
-    if (path.indexOf(".rpc-settings.tmp") >= 0) {
+    // Recovery files contain settings. Keep them private even after a profile change.
+    if (path.indexOf(".rpc-settings.") >= 0) {
         HTTP.send(403,"text/plain","Reserved file");
         return true;
     }
-#endif
     //    DBG_OUTPUT_PORT.println(String("handleFileRead: ") + path);
     if (path.endsWith("/")) {
         path += "index.html";

@@ -7,6 +7,10 @@
 
 bool fileSystemInit()
 {
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY && defined(ESP8266)
+    // A failed mount must not format the only copies of the journal and live file.
+    if (!FileFS.setConfig(LittleFSConfig(false))) return false;
+#endif
     if (!FileFS.begin()) {
         SerialPrint(F("E"), F("FS"), F("Init ERROR, may be FS was not flashed"));
         return false;

@@ -31,13 +31,15 @@ struct LittleFsAccess : littlefs_impl::LittleFSImpl {
     }
 };
 
-inline Presence lookup(const char* path) {
+inline Presence lookup(const char* path, size_t* length = nullptr) {
     auto* fs = LittleFsAccess::mounted();
     if (!fs) return Presence::Uncertain;
     lfs_info info;
     const int rc = lfs_stat(fs,path,&info);
     if (rc == LFS_ERR_NOENT) return Presence::Missing;
-    return rc == 0 && info.type == LFS_TYPE_REG ? Presence::Regular : Presence::Uncertain;
+    if (rc != 0 || info.type != LFS_TYPE_REG) return Presence::Uncertain;
+    if (length) *length = info.size;
+    return Presence::Regular;
 }
 
 inline bool createStage(const char* path, const uint8_t* data, size_t n, bool& created) {
@@ -52,21 +54,35 @@ inline bool createStage(const char* path, const uint8_t* data, size_t n, bool& c
 #elif defined(ESP32)
 // Match LittleFS.begin()'s default VFS mount and partition on core 2.0.14.
 constexpr char stageVfsPath[] = "/littlefs/.rpc-settings.tmp";
-inline Presence lookup(const char* path) {
+inline const char* writablePath(const char* path) {
+    if (!strcmp(path,"/.rpc-settings.tmp")) return stageVfsPath;
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+    if (!strcmp(path,"/.rpc-settings.next")) return "/littlefs/.rpc-settings.next";
+#endif
+    return nullptr;
+}
+inline Presence lookup(const char* path, size_t* length = nullptr) {
     if (!esp_littlefs_mounted("spiffs")) return Presence::Uncertain;
     const char* full = !strcmp(path,"/settings.json") ? "/littlefs/settings.json" :
-                       !strcmp(path,"/.rpc-settings.tmp") ? stageVfsPath : nullptr;
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+                       !strcmp(path,"/.rpc-settings.commit") ? "/littlefs/.rpc-settings.commit" :
+#endif
+                       writablePath(path);
     if (!full) return Presence::Uncertain;
     struct stat info;
     errno = 0;
-    if (::stat(full,&info) == 0)
-        return S_ISREG(info.st_mode) ? Presence::Regular : Presence::Uncertain;
+    if (::stat(full,&info) == 0) {
+        if (!S_ISREG(info.st_mode) || info.st_size < 0) return Presence::Uncertain;
+        if (length) *length = static_cast<size_t>(info.st_size);
+        return Presence::Regular;
+    }
     return errno == ENOENT ? Presence::Missing : Presence::Uncertain;
 }
 
 inline bool createStage(const char* path, const uint8_t* data, size_t n, bool& created) {
-    if (strcmp(path,"/.rpc-settings.tmp") || !esp_littlefs_mounted("spiffs")) return false;
-    const int fd = ::open(stageVfsPath,O_WRONLY | O_CREAT | O_EXCL,0600);
+    const char* full = writablePath(path);
+    if (!full || !esp_littlefs_mounted("spiffs")) return false;
+    const int fd = ::open(full,O_WRONLY | O_CREAT | O_EXCL,0600);
     if (fd < 0) return false;
     created = true;
     const bool written = ::write(fd,data,n) == static_cast<ssize_t>(n);

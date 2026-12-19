@@ -33,14 +33,18 @@ struct Entry {
     std::string bytes;
     bool missing = false, lookupError = false, openError = false, badPosition = false;
     size_t failAt = std::string::npos;
+    bool wrongSize = false;
 };
 static struct Disk {
-    Entry live, stage;
+    Entry live, stage, next, decision;
+    unsigned failRenameAt = 0, renames = 0;
     unsigned lookups = 0, opens = 0, mutations = 0, publications = 0;
     unsigned lookupFailureAt = 0;
     bool collision = false, renameError = false;
     Entry& entry(const char* path) {
         if (!strcmp(path,"/settings.json")) return live;
+        if (!strcmp(path,"/.rpc-settings.next")) return next;
+        if (!strcmp(path,"/.rpc-settings.commit")) return decision;
         assert(!strcmp(path,"/.rpc-settings.tmp"));
         return stage;
     }
@@ -48,31 +52,34 @@ static struct Disk {
 inline void onFlashWrite() { ++disk.publications; }
 
 struct lfs_t {};
-struct lfs_info { int type; };
-struct lfs_file_t {};
+struct lfs_info { int type; size_t size; };
+struct lfs_file_t { Entry* entry; };
 using lfs_ssize_t = int;
 enum { LFS_TYPE_REG = 1, LFS_ERR_NOENT = -2, LFS_O_CREAT = 2, LFS_O_EXCL = 4, LFS_O_WRONLY = 8 };
 inline int lfs_stat(lfs_t*,const char* path,lfs_info* info) {
     if (++disk.lookups == disk.lookupFailureAt) return -5;
     auto& entry = disk.entry(path);
     info->type = LFS_TYPE_REG;
+    info->size = entry.bytes.size() + entry.wrongSize;
     return entry.lookupError ? -5 : entry.missing ? LFS_ERR_NOENT : 0;
 }
-inline int lfs_file_open(lfs_t*,lfs_file_t*,const char* path,int flags) {
+inline int lfs_file_open(lfs_t*,lfs_file_t* file,const char* path,int flags) {
     assert(flags == (LFS_O_CREAT | LFS_O_EXCL | LFS_O_WRONLY));
-    assert(&disk.entry(path) == &disk.stage);
+    auto& entry = disk.entry(path);
+    assert(&entry == &disk.stage || &entry == &disk.next);
     if (disk.collision) {
-        disk.stage.bytes = "other writer";
-        disk.stage.missing = false;
+        entry.bytes = "other writer";
+        entry.missing = false;
     }
-    if (!disk.stage.missing) return -17;
+    if (!entry.missing) return -17;
     ++disk.mutations;
-    disk.stage.missing = false;
+    entry.missing = false;
+    file->entry = &entry;
     return 0;
 }
-inline int lfs_file_write(lfs_t*,lfs_file_t*,const void* data,size_t n) {
+inline int lfs_file_write(lfs_t*,lfs_file_t* file,const void* data,size_t n) {
     ++disk.mutations;
-    disk.stage.bytes.assign(static_cast<const char*>(data),n);
+    file->entry->bytes.assign(static_cast<const char*>(data),n);
     return n;
 }
 inline int lfs_file_close(lfs_t*,lfs_file_t*) { return 0; }
@@ -115,7 +122,7 @@ struct FS {
     }
     bool rename(const char* from,const char* to) {
         ++disk.mutations;
-        if (disk.renameError) return false;
+        if (++disk.renames == disk.failRenameAt || disk.renameError) return false;
         disk.entry(to) = disk.entry(from);
         disk.entry(from).missing = true;
         return true;

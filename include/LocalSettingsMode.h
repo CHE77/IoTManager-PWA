@@ -9,6 +9,17 @@
 #error "Invalid local settings transaction flag"
 #endif
 
+// Recovery writes at boot and reserves extra flash. Keep it separately opt-in.
+#ifndef IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+#define IOTM_RPC_LOCAL_SETTINGS_RECOVERY 0
+#endif
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY != 0 && IOTM_RPC_LOCAL_SETTINGS_RECOVERY != 1
+#error "Invalid local settings recovery flag"
+#endif
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY && !IOTM_RPC_LOCAL_SETTINGS_TRANSACTION
+#error "Local settings recovery requires the reviewed local transaction profile"
+#endif
+
 namespace iotm_rpc {
 // Uncoordinated legacy settings persistence and the legacy updater/restore
 // sequence are not part of the reviewed local transaction test mode.

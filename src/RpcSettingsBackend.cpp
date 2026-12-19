@@ -9,6 +9,16 @@
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
 #include "LocalSettingsBootRecovery.h"
 #include "LocalSettingsLittleFs.h"
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+#include "LocalSettingsRecovery.h"
+#include <memory>
+#include <new>
+#ifdef ESP8266
+#include <bearssl/bearssl.h>
+#else
+#include <mbedtls/sha256.h>
+#endif
+#endif
 #if !USE_LITTLEFS || !defined(STANDARD_WEB_SERVER) || !defined(STANDARD_WEB_SOCKETS) || defined(ASYNC_WEB_SERVER) || defined(ASYNC_WEB_SOCKETS) || !((defined(ESP8266) && defined(esp8266_4mb)) || (defined(ESP32) && defined(esp32_4mb)))
 #error "Local transaction lab mode requires reviewed LittleFS and standard web profiles"
 #endif
@@ -100,7 +110,14 @@ namespace {
 // Only the reviewed cooperative local save paths use this gate.
 // It is not a cross-task or cross-core lock.
 LocalSettingsWriteGate localSettingsGate;
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+recovery::Digest activeDigest;
+bool recoveryChecked = false, recoveryReady = false, recoveryCanStart = false;
+bool localWritesAllowed() { return recoveryReady; }
+#else
 LocalSettingsBootRecovery localSettingsBootRecovery;
+bool localWritesAllowed() { return localSettingsBootRecovery.writesAllowed(); }
+#endif
 
 // Do not rely on Stream::available() for EOF. A failed read before
 // the declared end must stay visible even if the parser stops early.
@@ -118,6 +135,31 @@ struct SettingsReader {
     }
 };
 
+template<class Input>
+LocalSettingsSnapshot parseSettings(Input& input, DynamicJsonDocument& doc) {
+    using Snapshot = LocalSettingsSnapshot;
+    doc.clear();
+    const auto err = deserializeJson(doc,input);
+    bool object = !err && doc.is<JsonObject>();
+    while (object && input.remaining && !input.failed) {
+        const int c = input.read();
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') object = false;
+    }
+    if (input.failed || doc.overflowed() || err == DeserializationError::NoMemory)
+        return Snapshot::Unchecked;
+    if (!object) return Snapshot::Rejected;
+    if (input.remaining) return Snapshot::Unchecked;
+
+    // Same minimum as an authenticated opt-in save. Do not infer credentials
+    // from the legacy loader's defaults or require MQTT or timezone fields.
+    const char* name = doc["name"].as<const char*>();
+    if (!name || !validDeviceName(name,strlen(name)) ||
+        localSaveCredentialError(doc["weblogin"].as<const char*>(),
+                                 doc["webpass"].as<const char*>()))
+        return Snapshot::Rejected;
+    return Snapshot::JsonObject;
+}
+
 LocalSettingsSnapshot inspectSettingsSnapshot(const char* path, DynamicJsonDocument& doc) {
     using Snapshot = LocalSettingsSnapshot;
     const auto found = local_fs::lookup(path);
@@ -131,31 +173,74 @@ LocalSettingsSnapshot inspectSettingsSnapshot(const char* path, DynamicJsonDocum
         f.close();
         return Snapshot::Rejected;
     }
-    doc.clear();
     SettingsReader input{f,n,false};
-    const auto err = deserializeJson(doc,input);
-    bool object = !err && doc.is<JsonObject>();
-    while (object && input.remaining && !input.failed) {
-        const int c = input.read();
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') object = false;
-    }
-    const bool complete = !input.remaining && f.position() == n && f.size() == n;
+    const auto result = parseSettings(input,doc);
+    const bool complete = f.position() == n && f.size() == n;
     f.close();
-    if (input.failed || doc.overflowed() || err == DeserializationError::NoMemory)
-        return Snapshot::Unchecked;
-    if (!object) return Snapshot::Rejected;
-    if (!complete) return Snapshot::Unchecked;
-
-    // Same minimum as an authenticated opt-in save. Do not infer credentials
-    // from the legacy loader's defaults or require MQTT or timezone fields.
-    const char* name = doc["name"].as<const char*>();
-    if (!name || !validDeviceName(name,strlen(name)) ||
-        localSaveCredentialError(doc["weblogin"].as<const char*>(),
-                                 doc["webpass"].as<const char*>()))
-        return Snapshot::Rejected;
-    return Snapshot::JsonObject;
+    return result == Snapshot::JsonObject && !complete ? Snapshot::Unchecked : result;
 }
 
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+struct RecoveryStore {
+    using Path = recovery::Path;
+    using Read = recovery::Read;
+    static const char* path(Path p) {
+        return p == Path::Live ? livePath : p == Path::Next ?
+            "/.rpc-settings.next" : "/.rpc-settings.commit";
+    }
+    bool isolated() {
+        return local_fs::lookup(stagePath) == local_fs::Presence::Missing;
+    }
+    bool hash(const uint8_t* bytes,size_t n,recovery::Digest& digest) {
+#ifdef ESP8266
+        br_sha256_context ctx;
+        br_sha256_init(&ctx);
+        br_sha256_update(&ctx,bytes,n);
+        br_sha256_out(&ctx,digest.bytes);
+        return true;
+#else
+        return mbedtls_sha256_ret(bytes,n,digest.bytes,0) == 0;
+#endif
+    }
+    bool valid(const uint8_t* bytes,size_t n) {
+        struct Input {
+            const uint8_t* cursor;
+            size_t remaining;
+            bool failed;
+            int read() {
+                if (!remaining) return -1;
+                --remaining;
+                return *cursor++;
+            }
+        } input{bytes,n,false};
+        DynamicJsonDocument doc(documentCapacity);
+        return doc.capacity() >= documentCapacity &&
+               parseSettings(input,doc) == LocalSettingsSnapshot::JsonObject;
+    }
+    Read read(Path p,uint8_t* out,size_t capacity,size_t& n) {
+        size_t expected = 0;
+        const auto presence = local_fs::lookup(path(p),&expected);
+        if (presence == local_fs::Presence::Missing) return Read::Missing;
+        if (presence != local_fs::Presence::Regular) return Read::Error;
+        auto f = FileFS.open(path(p),FILE_READ);
+        if (!f) return Read::Error;
+        n = f.size();
+        const bool ok = n == expected && n <= capacity &&
+                        (!n || static_cast<size_t>(f.read(out,n)) == n)
+                        && f.position() == n && f.size() == n;
+        f.close();
+        return ok ? Read::Present : Read::Error;
+    }
+    bool create(Path p,const uint8_t* bytes,size_t n) {
+        bool created = false;
+        return p == Path::Next && local_fs::createStage(path(p),bytes,n,created);
+    }
+    bool replace(Path from,Path to) {
+        return from == Path::Next && to != from && FileFS.rename(path(from),path(to));
+    }
+    bool removeNext() { return FileFS.remove(path(Path::Next)); }
+};
+#else
 const char* snapshotStatus(LocalSettingsSnapshot state) {
     switch (state) {
         case LocalSettingsSnapshot::NotFound: return "NOT_FOUND";
@@ -177,8 +262,10 @@ const char* recoveryStatus(LocalSettingsRecovery state) {
     return "NOT_CHECKED";
 }
 
+#endif
+
 const char* localWriterUnavailableReason() {
-    if (!localSettingsBootRecovery.writesAllowed())
+    if (!localWritesAllowed())
         return "BOOT_RECOVERY_REVIEW_REQUIRED";
     return localSettingsGate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
                                                   "SETTINGS_WRITER_BUSY";
@@ -197,6 +284,22 @@ SettingsCommit commitLocalPrepared(String& durable, String& active,
                                    bool skipIdentical,
                                    LocalSettingsWriteGate::Lease& lease,
                                    const char*& reason) {
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+    (void)skipIdentical; // E2 skips identical durable bytes for both writers.
+    RecoveryStore storage;
+    std::unique_ptr<recovery::Recovery> journal(new(std::nothrow) recovery::Recovery);
+    bool changed = false;
+    reason = journal ? "RECOVERY_PREPARE_FAILED" : "RECOVERY_MEMORY";
+    const auto result = journal ? journal->save(storage,
+        reinterpret_cast<const uint8_t*>(durable.c_str()),durable.length(),activeDigest,changed)
+        : SettingsCommit::NotCommitted;
+    journal.reset();
+    if (result == SettingsCommit::Committed) {
+        settingsFlashJson = std::move(active);
+        if (changed) onFlashWrite();
+        reason = changed ? "COMMITTED_VERIFIED" : "UNCHANGED_VERIFIED";
+    }
+#else
     FixedPaths storage;
     reason = "LIVE_SETTINGS_MISSING";
     if (!storage.liveExists()) {
@@ -216,6 +319,7 @@ SettingsCommit commitLocalPrepared(String& durable, String& active,
             if (wroteFlash) onFlashWrite();
             reason = wroteFlash ? "COMMITTED_VERIFIED" : "UNCHANGED_VERIFIED";
         });
+#endif
     if (result == SettingsCommit::Unknown)
         reason = "PROMOTE_OR_READBACK_UNKNOWN";
     lease.finish(result);
@@ -238,6 +342,28 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 }
 } // namespace
 
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+bool recoverLocalSettingsAtBoot(bool mounted) {
+    if (recoveryChecked) return recoveryCanStart;
+    recoveryChecked = true;
+    using recovery::Boot;
+    Boot result = Boot::Manual;
+    if (mounted) {
+        RecoveryStore storage;
+        std::unique_ptr<recovery::Recovery> journal(new(std::nothrow) recovery::Recovery);
+        if (journal) result = journal->boot(storage,activeDigest);
+    }
+    // Incomplete preparation cannot supersede the verified live generation.
+    recoveryCanStart = result != Boot::Manual;
+    recoveryReady = recoveryCanStart && result != Boot::ReadOnly;
+    Serial.print(F("Local settings recovery E2: "));
+    Serial.println(!mounted ? "FS_UNAVAILABLE" :
+        result == Boot::Ready ? "READY" : result == Boot::Aborted ? "PREPARE_ABORTED" :
+        result == Boot::Replayed ? "COMMIT_REPLAYED" :
+        result == Boot::ReadOnly ? "LIVE_READ_ONLY_MANUAL_REVIEW" : "MANUAL_RECOVERY_REQUIRED");
+    return recoveryCanStart;
+}
+#else
 void inspectLocalSettingsRecoveryAtBoot(bool mounted) {
     if (localSettingsBootRecovery.checked()) return;
     LocalSettingsSnapshot live = LocalSettingsSnapshot::Unchecked;
@@ -258,8 +384,10 @@ void inspectLocalSettingsRecoveryAtBoot(bool mounted) {
     Serial.println(F(")"));
 }
 
+#endif
+
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason) {
-    if (!localSettingsBootRecovery.writesAllowed() || !localSettingsGate.available()) {
+    if (!localWritesAllowed() || !localSettingsGate.available()) {
         reason = localWriterUnavailableReason();
         return SettingsCommit::NotCommitted;
     }
@@ -304,7 +432,7 @@ SettingsCommit saveLocalTimezoneTransaction(int timezone,const char*& reason) {
     // It is not an RPC or a general-purpose settings mutation interface.
     reason = "INVALID_TIMEZONE";
     if (timezone < -12 || timezone > 14) return SettingsCommit::NotCommitted;
-    if (!localSettingsBootRecovery.writesAllowed()) {
+    if (!localWritesAllowed()) {
         reason = localWriterUnavailableReason();
         return SettingsCommit::NotCommitted;
     }

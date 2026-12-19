@@ -5,8 +5,12 @@
 
 namespace iotm_rpc {
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
-// One-time read-only inspection before normal configuration startup.
+#if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+// Run once before normal startup. Do not load ambiguous settings.
+bool recoverLocalSettingsAtBoot(bool mounted);
+#else
 void inspectLocalSettingsRecoveryAtBoot(bool mounted);
+#endif
 // Only called by the existing, explicitly authenticated local WS save handler.
 // No network RPC caller. Unknown commit outcome blocks further saves this boot.
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason);
