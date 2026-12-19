@@ -94,3 +94,16 @@ heap, largest block, loop delay and watchdog. Repeat on esp32_4mb and
 check SoftRTC separately. No filesystem upload, erase, OTA, re-enrollment
 or intentional interruptions. Stop and preserve evidence on any unexpected
 status. Physical fault injection needs separate owner approval.
+
+### Owner observation, 2026-12-19
+
+ESP8266 esp8266_4mb, b2ca1fc8edc1-dirty, 0.15.2-beta.1-pre.11,
+firmware 500, web 502. The owner confirmed READY and successful loading
+of a name saved before this build. Client.4 showed a fresh /info with
+the matching version and revision, heartbeat, three widgets and three
+values. Free heap was 30464 B at scenario load and 24904 B at heartbeat.
+These are two samples. Uptime was absent from the report.
+
+This covers startup only. A local save under E2, COMMITTED_VERIFIED,
+persistence across the following normal reboot, the actual replay path,
+SoftRTC and ESP32 still need separate evidence. Remote RPC stayed off.

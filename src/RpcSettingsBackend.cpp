@@ -11,6 +11,7 @@
 #include "LocalSettingsLittleFs.h"
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
 #include "LocalSettingsRecovery.h"
+#include "RpcSettingsSnapshot.h"
 #include <memory>
 #include <new>
 #ifdef ESP8266
@@ -240,6 +241,53 @@ struct RecoveryStore {
     }
     bool removeNext() { return FileFS.remove(path(Path::Next)); }
 };
+
+// Keep the private bytes in one bounded heap buffer, never in an output
+// document. Zero-copy parsing can overwrite parts of the input after hashing.
+struct SnapshotInput {
+    uint8_t bytes[maxSettings];
+    ~SnapshotInput() {
+        volatile uint8_t* p = bytes;
+        for (size_t i=0; i<sizeof(bytes); ++i) p[i]=0;
+    }
+};
+
+bool projectVerifiedSettings(SettingsSafe& out) {
+    RecoveryStore store;
+    using recovery::Path;
+    if (!store.isolated() || local_fs::lookup(store.path(Path::Next)) != local_fs::Presence::Missing)
+        return false;
+    std::unique_ptr<SnapshotInput> input(new(std::nothrow) SnapshotInput);
+    size_t n = 0;
+    recovery::Digest digest;
+    if (!input || store.read(Path::Live,input->bytes,maxSettings,n) != recovery::Read::Present ||
+        !n || !store.hash(input->bytes,n,digest) || !(digest == activeDigest)) return false;
+
+    // Only the exact JSON validated by E2 at boot or successful save can reach here.
+    StaticJsonDocument<JSON_OBJECT_SIZE(2)> filter;
+    filter["name"] = true;
+    filter["timezone"] = true;
+    StaticJsonDocument<JSON_OBJECT_SIZE(2)> fields;
+    if (deserializeJson(fields,reinterpret_cast<char*>(input->bytes),n,
+                        DeserializationOption::Filter(filter)) || fields.overflowed()) return false;
+    const char* name = fields["name"].as<const char*>();
+    if (!name || !validDeviceName(name,strlen(name))) return false;
+
+    // Reconstruct the output, never serialize the input, even when filtered.
+    StaticJsonDocument<JSON_OBJECT_SIZE(2)> safe;
+    safe["name"] = name;
+    if (fields["timezone"].is<int>()) {
+        const int offset = fields["timezone"].as<int>();
+        if (offset >= -12 && offset <= 14) safe["timezone"] = offset;
+    }
+    const size_t length = measureJson(safe);
+    if (safe.overflowed() || !length || length >= sizeof(out.json) ||
+        serializeJson(safe,out.json,sizeof(out.json)) != length ||
+        !store.hash(reinterpret_cast<const uint8_t*>(out.json),length,digest)) return false;
+    memcpy(out.revision,digest.bytes,sizeof(out.revision));
+    out.length = length;
+    return true;
+}
 #else
 const char* snapshotStatus(LocalSettingsSnapshot state) {
     switch (state) {
@@ -343,6 +391,34 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 } // namespace
 
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
+                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output) {
+    output = SettingsSafe{};
+    const auto envelope = checkEnvelope(evidence);
+    if (envelope != Result::Allow) return envelope;
+    if (delivery != Delivery::Live) return Result::InvalidRequest;
+
+    // Consume only bound, authenticated requests. Even a later storage
+    // failure consumes the sequence. Ignore caller-supplied freshness bits.
+    switch (lease.consume(nowMs,sequence)) {
+        case SessionLease::Result::Accepted: break;
+        case SessionLease::Result::Replay: return Result::Replay;
+        case SessionLease::Result::InvalidSequence: return Result::InvalidRequest;
+        default: return Result::Expired;
+    }
+    Context checked = evidence;
+    checked.liveLease = checked.freshRequest = true;
+    const Result auth = authorize(Operation::ReadSettingsSafe,checked);
+    if (auth != Result::Allow) return auth;
+    if (!localWritesAllowed() || localSettingsGate.recoveryRequired()) return Result::Unavailable;
+    LocalSettingsWriteGate::Lease guard(localSettingsGate);
+    if (!guard.acquired()) return Result::Busy;
+    const bool ok = projectVerifiedSettings(output);
+    guard.finish(SettingsCommit::NotCommitted); // No writes on any path.
+    if (!ok) output = SettingsSafe{};
+    return ok ? Result::Allow : Result::Unavailable;
+}
+
 bool recoverLocalSettingsAtBoot(bool mounted) {
     if (recoveryChecked) return recoveryCanStart;
     recoveryChecked = true;
