@@ -12,7 +12,7 @@ namespace iotm_rpc {
 // Internal read contract only. No topic, request parser or network entry point.
 // The caller must verify origin, channel, device, principal and lease binding.
 // Unknown delivery metadata (including an unavailable retain bit) fails closed.
-enum class Delivery { Unknown, Retained, Live };
+enum class Delivery { Unknown, Retained, NonRetained };
 
 struct SettingsSafe {
     // 96 UTF-8 name bytes, at most doubled by JSON escaping, plus keys and offset.
@@ -53,6 +53,9 @@ struct ReadState {
     bool deviceTlsVerified = false;
     bool clientWssVerified = false;
     bool authenticatedPrivateSession = false;
+    // A clear RETAIN bit alone says nothing about the original publisher.
+    bool cleanSession = false;
+    bool brokerRejectsRetainedRequests = false;
 };
 
 struct ReadRequest {

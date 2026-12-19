@@ -16,10 +16,11 @@ CPP = (
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
-    'rpc_settings_snapshot', 'rpc_settings_session',
+    'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
-E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session')
+E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
+               'rpc_mqtt_delivery')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
           'local_settings_littlefs', *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
@@ -46,6 +47,15 @@ def main():
     suites = args.case or list(CPP + PYTHON)
     # Reuse the pinned firmware library without running PlatformIO or downloading.
     deps = root / '.pio' / 'libdeps'
+    mqtt_dirs = [deps / board / 'PubSubClient' / 'src' for board in ('esp8266_4mb', 'esp32_4mb')]
+    if 'PUBSUBCLIENT_SRC' in os.environ:
+        mqtt_dirs = [Path(os.environ['PUBSUBCLIENT_SRC'])]
+    mqtt_src = next((d for d in mqtt_dirs if (d / 'PubSubClient.cpp').is_file()), None)
+    if 'rpc_mqtt_delivery' in suites and not mqtt_src:
+        if args.case or 'PUBSUBCLIENT_SRC' in os.environ:
+            parser.error('set PUBSUBCLIENT_SRC to PubSubClient 2.8/src')
+        print('SKIP rpc_mqtt_delivery: set PUBSUBCLIENT_SRC to PubSubClient 2.8/src')
+        suites.remove('rpc_mqtt_delivery')
     json_dirs = [deps / board / 'ArduinoJson' / 'src' for board in ('esp8266_4mb', 'esp32_4mb')]
     if 'ARDUINOJSON_SRC' in os.environ:
         json_dirs = [Path(os.environ['ARDUINOJSON_SRC'])]
@@ -94,6 +104,16 @@ def main():
                                str(source / (name + '_test.cpp')), '-o', out]
                         if name == 'local_settings_littlefs':
                             cmd += ['-I' + str(lfs), *littlefs_objects(lfs, work, sanitize)]
+                        if name == 'rpc_mqtt_delivery':
+                            mqtt_flags = ['-DESP8266=1', '-I' + str(source / 'mqtt_fakes'),
+                                          '-I' + str(mqtt_src)]
+                            obj = str(Path(work) / 'PubSubClient.o')
+                            # 2.8 publish_P compares signed and unsigned lengths.
+                            # Keep -Werror on the adapter and test.
+                            subprocess.run([cmd[0], *flags, *mqtt_flags, '-Wno-error=sign-compare',
+                                            '-c', str(mqtt_src / 'PubSubClient.cpp'), '-o', obj],
+                                           check=True, timeout=120)
+                            cmd += [*mqtt_flags, obj]
                         if name in CRYPTO:
                             cmd += ['-lcrypto']
                         subprocess.run(cmd, check=True, timeout=120)

@@ -396,7 +396,7 @@ static Result readSettingsSafe(const Context& evidence, Delivery delivery, Sessi
     output = SettingsSafe{};
     const auto envelope = checkEnvelope(evidence);
     if (envelope != Result::Allow) return envelope;
-    if (delivery != Delivery::Live) return Result::InvalidRequest;
+    if (delivery != Delivery::NonRetained) return Result::InvalidRequest;
 
     // Consume only bound, authenticated requests. Even a later storage
     // failure consumes the sequence. Ignore caller-supplied freshness bits.
@@ -423,7 +423,8 @@ static Result checkReadState(const ReadState& state) {
     if (!state.localOptIn) return Result::Disabled;
     const auto& grant = state.grant;
     const auto& bound = state.binding;
-    if (!state.deviceTlsVerified || !state.clientWssVerified ||
+    if (!state.cleanSession || !state.brokerRejectsRetainedRequests ||
+        !state.deviceTlsVerified || !state.clientWssVerified ||
         !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
         !bound.device || !bound.principal || grant.device != bound.device ||
         grant.principal != bound.principal || !grant.revision || !grant.settingsSafe)

@@ -27,7 +27,7 @@ void boot(const std::string& json) {
     Serial.log.clear();
 }
 SettingsSafe read(SessionLease& lease,uint32_t seq,Result expected,
-                  Context c=viewer(),Delivery delivery=Delivery::Live,uint64_t now=101) {
+                  Context c=viewer(),Delivery delivery=Delivery::NonRetained,uint64_t now=101) {
     SettingsSafe out;
     memset(out.json,'x',sizeof(out.json));
     memset(out.revision,1,sizeof(out.revision));
@@ -83,7 +83,7 @@ int main() {
     assert(std::string(initial.json)==R"({"name":"Lab","timezone":2})");
     c=viewer(); c.liveLease=c.freshRequest=true;
     read(lease,2,Result::Replay,c);
-    read(lease,3,Result::Expired,c,Delivery::Live,1100);
+    read(lease,3,Result::Expired,c,Delivery::NonRetained,1100);
     read(lease,4,Result::Expired,c);
     assert(lease.open(100,1000));
     {
@@ -138,7 +138,7 @@ int main() {
     disk.live.bytes+=' ';
     read(lease,2,Result::Unavailable);
     disk.live.bytes.pop_back();
-    read(lease,3,Result::Expired,viewer(),Delivery::Live,99);
+    read(lease,3,Result::Expired,viewer(),Delivery::NonRetained,99);
     assert(lease.open(100,1000));
     disk.failRenameAt=disk.renames+1;
     assert(saveLocalTimezoneTransaction(0,reason)==SettingsCommit::Unknown);

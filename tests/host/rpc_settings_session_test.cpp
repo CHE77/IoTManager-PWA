@@ -12,6 +12,7 @@ ReadState permitted() {
     ReadState s;
     s.localOptIn = s.deviceTlsVerified = s.clientWssVerified = true;
     s.authenticatedPrivateSession = true;
+    s.cleanSession = s.brokerRejectsRetainedRequests = true;
     s.binding.device = s.grant.device = 101;
     s.binding.principal = s.grant.principal = 202;
     s.binding.connection = 303;
@@ -44,7 +45,7 @@ struct Fixture {
     Fixture() {
         request.binding = authority.state.binding;
         request.operation = Operation::ReadSettingsSafe;
-        request.delivery = Delivery::Live;
+        request.delivery = Delivery::NonRetained;
         request.sequence = 1;
         request.validEnvelope = true;
     }
@@ -76,7 +77,8 @@ void checkAdmission() {
     s = ReadState{};
     assert(f.session.open(100) == Result::Disabled);
     for (auto field : {&ReadState::localOptIn,&ReadState::deviceTlsVerified,
-                       &ReadState::clientWssVerified,&ReadState::authenticatedPrivateSession}) {
+                       &ReadState::clientWssVerified,&ReadState::authenticatedPrivateSession,
+                       &ReadState::cleanSession,&ReadState::brokerRejectsRetainedRequests}) {
         s = permitted();
         s.*field = false;
         assert(f.session.open(100) == (s.localOptIn ? Result::Unauthorized : Result::Disabled));
@@ -190,6 +192,8 @@ int main() {
     checkRevocation([](ReadState& s){ s.deviceTlsVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.clientWssVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.authenticatedPrivateSession = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.cleanSession = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.brokerRejectsRetainedRequests = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ ++s.binding.connection; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ ++s.binding.session; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ ++s.binding.device; ++s.grant.device; },Result::Unauthorized);

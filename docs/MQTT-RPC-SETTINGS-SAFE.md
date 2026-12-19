@@ -69,6 +69,30 @@ context. No production ReadAuthority or network route is installed.
   to mqttCallback. No retain bit is available there. Delivery stays Unknown
   on this path, so protected reads must stay disabled.
 
+## G3 — observing MQTT delivery in isolation
+
+RpcMqttDelivery.h contains an E2-only adapter for the installed PubSubClient
+2.8. The production MQTT client remains unchanged. No subscription, response,
+local permission switch or verified transport is enabled by this work.
+
+MqttDeliveryClient borrows the underlying Arduino Client and the G2 session.
+Both must outlive it. Configure its mqtt() instance before connecting, keep
+the transport fixed, and use poll() exclusively in one cooperative context.
+At callback entry, takeDelivery(topic, length) checks the current frame once.
+Only a complete QoS 0 PUBLISH without DUP or RETAIN and with matching lengths
+can yield NonRetained. Retained and unknown deliveries cannot read storage.
+The adapter observes the fixed header as the library reads it, with constant
+state and no payload copy. It depends on one packet per loop and byte reads.
+Review library upgrades before use.
+
+Partial reads that time out close the transport. Stop, reconnect and reads
+outside poll close the read session. The authority must still invalidate
+on logout, revocation and connection changes. A clear RETAIN bit describes
+only the received frame. G2 independently requires clean session evidence
+and a verified broker policy rejecting retained publishes on request routes.
+Both default to false and are rechecked before releasing the snapshot.
+The authenticated envelope, sequence, lease and exact route remain required.
+
 ## Verification and next gate
 
 Run /usr/bin/python3 tools/run_rpc_host_tests.py --case rpc_settings_snapshot
@@ -82,6 +106,16 @@ authority samples exercise admission, cross-device and cross-principal
 denials, replay, ACL changes, and loss of authority during storage access.
 These tests exercise the decision and file read only. Actual authentication,
 local consent controls and broker enforcement remain unverified.
+
+Run --case rpc_mqtt_delivery to compile the installed PubSubClient.cpp
+against an in-memory Arduino Client and the real G2/E2 backend. Set
+PUBSUBCLIENT_SRC to the 2.8 src directory if it is outside .pio/libdeps.
+Only the library build permits its existing publish_P sign comparison
+warning. The adapter and test retain -Werror. The fixture checks consecutive
+packets, single and multibyte remaining lengths, QoS 1 acknowledgements,
+retained data, replay, timeout, reconnect and an unchanged HELLO payload.
+The fixture supplies synthetic authority and envelope evidence. It exercises
+neither actual TLS nor a broker, production Classic handlers or the PWA.
 
 Before exposing anything, verify a real transport with trusted delivery
 metadata, per-device and principal ACLs, local consent, session revocation
