@@ -32,15 +32,14 @@ struct HostAead {
 };
 
 struct Authority : ReadAuthority {
+    TestOwner owner{1};
     ReadState state;
     unsigned samples = 0, revokeAt = 0;
     Authority() {
         state.deviceTlsVerified = state.clientWssVerified = true;
         state.authenticatedPrivateSession = state.cleanSession = true;
         state.brokerRejectsRetainedRequests = true;
-        state.owner.login = 7;
-        state.owner.verifiedLocalOwner = true;
-        state.owner.device = state.binding.device = state.grant.device = 1;
+        state.binding.device = state.grant.device = 1;
         state.binding.principal = state.grant.principal = 2;
         state.binding.connection = 3;
         state.binding.session = 4;
@@ -49,7 +48,7 @@ struct Authority : ReadAuthority {
         state.grant.settingsSafe = true;
     }
     ReadState current() override {
-        if (++samples == revokeAt) state.owner.verifiedLocalOwner = false;
+        if (++samples == revokeAt) owner.login = OwnerLogin{};
         return state;
     }
 };
@@ -58,24 +57,37 @@ bool mac(const uint8_t* key,const uint8_t* msg,size_t n,uint8_t* out) {
     unsigned len = 0;
     return HMAC(EVP_sha256(),key,32,msg,n,out,&len) && len == 32;
 }
+void assertCleared(const sc::Material& material) {
+    assert(!material.binding.device && !material.binding.principal);
+    assert(!material.binding.connection && !material.binding.session);
+    assert(!session_keys::nonzero(material.keys.clientToDevice));
+    assert(!session_keys::nonzero(material.keys.deviceToClient));
+    for (auto byte : material.context) assert(!byte);
+}
+
 struct ChannelFixture {
     Authority authority;
-    SettingsReadSession session{authority};
+    SettingsReadSession session{authority,authority.owner};
     settings_protocol::Target target;
-    sc::Material material;
     sc::Workspace work;
     sc::EncryptedReply reply;
     sc::Frame frame;
     uint8_t packet[settings_protocol::requestSize + sc::overhead] = {};
-    ChannelFixture() {
-        target.root = "/Lab/Board-1";
-        target.principal = "reader_1";
+    void activate() {
+        sc::Material material;
         target.binding = material.binding = authority.state.binding;
         uint8_t master[32], transcript[32];
         for (unsigned i=0; i<32; ++i) { master[i]=i; transcript[i]=32+i; }
         assert(session_keys::derive(mac,master,transcript,material.keys));
         for (unsigned i=0; i<8; ++i) material.context[i]=i;
         assert(approveRead(session,1000) == Result::Allow);
+        assert(session.install(material) == Result::Allow);
+        assertCleared(material);
+    }
+    ChannelFixture() {
+        target.root = "/Lab/Board-1";
+        target.principal = "reader_1";
+        activate();
         frame.delivery = Delivery::NonRetained;
         frame.topic = "/Lab/Board-1/rpc/v1/reader_1/settingsSafe/get";
         frame.topicSize = strlen(frame.topic);
@@ -92,7 +104,7 @@ struct ChannelFixture {
         const auto before = disk;
         reply.bytes[0] = 1;
         reply.size = 1;
-        assert(sc::receive<HostAead>(session,target,material,frame,work,reply) == expected);
+        assert(sc::receive<HostAead>(session,target,frame,work,reply) == expected);
         for (auto v : work.request) assert(!v);
         for (auto v : work.response.bytes) assert(!v);
         assert(!work.response.size && !work.response.topic[0]);

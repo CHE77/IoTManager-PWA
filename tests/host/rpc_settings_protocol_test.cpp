@@ -10,14 +10,13 @@ namespace protocol = iotm_rpc::settings_protocol;
 
 namespace {
 struct Authority : ReadAuthority {
+    TestOwner owner{1};
     ReadState state;
     Authority() {
         state.deviceTlsVerified = state.clientWssVerified = true;
         state.authenticatedPrivateSession = state.cleanSession = true;
         state.brokerRejectsRetainedRequests = true;
-        state.owner.login = 7;
-        state.owner.verifiedLocalOwner = true;
-        state.owner.device = state.binding.device = state.grant.device = 1;
+        state.binding.device = state.grant.device = 1;
         state.binding.principal = state.grant.principal = 2;
         state.binding.connection = 3;
         state.binding.session = 4;
@@ -44,7 +43,7 @@ int main() {
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
     Authority authority;
-    SettingsReadSession session(authority);
+    SettingsReadSession session(authority,authority.owner);
     assert(approveRead(session,1000) == Result::Allow);
     protocol::Target target;
     target.root = "/Lab/Board-1";

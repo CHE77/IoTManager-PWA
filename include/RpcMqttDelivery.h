@@ -27,6 +27,7 @@ class MqttDeliveryClient final : private Client {
 public:
     MqttDeliveryClient(Client& wire, SettingsReadSession& session)
         : wire_(wire), session_(session), mqtt_(*this) {}
+    ~MqttDeliveryClient() { session_.close(); }
     MqttDeliveryClient(const MqttDeliveryClient&) = delete;
     MqttDeliveryClient& operator=(const MqttDeliveryClient&) = delete;
 
@@ -35,7 +36,7 @@ public:
     // Call synchronously at entry to the dedicated settings callback. Both
     // buffers are caller-owned so they can stay off the ESP8266 stack.
     template<class Aead>
-    Result respond(const settings_protocol::Target& target,settings_channel::Material& material,
+    Result respond(const settings_protocol::Target& target,
                    const char* topic,const uint8_t* payload,size_t size,
                    settings_channel::Workspace& work,settings_channel::EncryptedReply& reply) {
         settings_channel::Frame frame;
@@ -44,10 +45,9 @@ public:
         frame.topicSize = topic ? strlen(topic) : 0;
         frame.bytes = payload;
         frame.size = size;
-        auto result = settings_channel::receive<Aead>(session_,target,material,frame,work,reply);
+        auto result = settings_channel::receive<Aead>(session_,target,frame,work,reply);
         if (result == Result::Allow && !settings_channel::streamReply(mqtt_,reply)) {
             stop(); // never append MQTT packets to a truncated publish
-            material.clear();
             result = Result::Unavailable;
         }
         reply = settings_channel::EncryptedReply{};
@@ -56,6 +56,7 @@ public:
 
     bool poll() {
         if (polling_) return false;
+        session_.tick();
         frame_ = Frame{};
         polling_ = true;
         const bool ok = mqtt_.loop();
@@ -67,6 +68,7 @@ public:
             return false;
         }
         if (!ok) session_.close();
+        else session_.tick(); // a blocking read can span the deadline
         return ok;
     }
 

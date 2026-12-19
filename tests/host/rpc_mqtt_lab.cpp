@@ -49,7 +49,7 @@ int main(int argc,char** argv) {
 
     Authority authority;
     authority.state.binding.session = epoch;
-    SettingsReadSession session(authority);
+    SettingsReadSession session(authority,authority.owner);
     Pipe pipe;
     MqttDeliveryClient adapter(pipe,session);
     auto& mqtt = adapter.mqtt();
@@ -60,18 +60,12 @@ int main(int argc,char** argv) {
     target.binding = authority.state.binding;
     const std::string topic = root + "/rpc/v1/reader_1/settingsSafe/get";
     assert(topic.size() == 158);
-    sc::Material material;
-    material.binding = target.binding;
-    uint8_t master[32], transcript[32];
-    for (unsigned i=0;i<32;i++) { master[i] = i; transcript[i] = i + 32 + epoch; }
-    assert(session_keys::derive(mac,master,transcript,material.keys));
-    material.context[7] = epoch;
     sc::Workspace work;
     sc::EncryptedReply reply;
     unsigned count = 0;
     mqtt.setServer("fixture.invalid",8883).setCallback([&](char* name,uint8_t* data,unsigned n) {
         assert(topic == name && n == 26);
-        assert(adapter.respond<HostAead>(target,material,name,data,n,work,reply) == Result::Allow);
+        assert(adapter.respond<HostAead>(target,name,data,n,work,reply) == Result::Allow);
         assert(!reply.size && !reply.topic[0]);
         ++count;
     });
@@ -81,13 +75,24 @@ int main(int argc,char** argv) {
     assert(session.prepare(60000,prompt) == Result::Allow);
     assert(session.checkBinding(target.binding) == Result::Disabled);
     assert(session.approve(prompt) == Result::Allow); // simulated local owner
+    sc::Material material;
+    material.binding = target.binding;
+    uint8_t master[32], transcript[32];
+    for (unsigned i=0;i<32;i++) { master[i] = i; transcript[i] = i + 32 + epoch; }
+    assert(session_keys::derive(mac,master,transcript,material.keys));
+    material.context[7] = epoch;
+    assert(session.install(material) == Result::Allow);
+    assertCleared(material);
     std::fprintf(stderr,"READY\n");
     for (unsigned i=0;i<2;i++) assert(adapter.poll() && count == i+1);
     assert(mqtt.getBufferSize() == 256);
-    sc::revoke(session,material);
-    assert(session.checkBinding(target.binding) == Result::Expired);
-    assert(!session_keys::nonzero(material.keys.clientToDevice));
-    assert(!session_keys::nonzero(material.keys.deviceToClient));
+    if (epoch % 3 == 0) authority.owner.login = OwnerLogin{};
+    if (epoch % 3 == 1) authority.state.nowMs += 60000;
+    if (epoch % 3 != 2) {
+        session.tick();
+        assertCleared(session.material());
+    }
     mqtt.disconnect();
+    assertCleared(session.material());
     assert(session.checkBinding(target.binding) == Result::Expired);
 }

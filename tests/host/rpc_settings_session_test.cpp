@@ -14,9 +14,7 @@ ReadState permitted() {
     s.deviceTlsVerified = s.clientWssVerified = true;
     s.authenticatedPrivateSession = true;
     s.cleanSession = s.brokerRejectsRetainedRequests = true;
-    s.owner.login = 7;
-    s.owner.verifiedLocalOwner = true;
-    s.owner.device = s.binding.device = s.grant.device = 101;
+    s.binding.device = s.grant.device = 101;
     s.binding.principal = s.grant.principal = 202;
     s.binding.connection = 303;
     s.binding.session = 404;
@@ -28,6 +26,7 @@ ReadState permitted() {
 }
 
 struct Authority : ReadAuthority {
+    TestOwner owner{101};
     ReadState state = permitted();
     ReadState after;
     bool changeAfterRead = false;
@@ -43,7 +42,7 @@ struct Authority : ReadAuthority {
 
 struct Fixture {
     Authority authority;
-    SettingsReadSession session{authority};
+    SettingsReadSession session{authority,authority.owner};
     ReadRequest request;
     Fixture() {
         request.binding = authority.state.binding;
@@ -78,7 +77,7 @@ void checkAdmission() {
     auto& s = f.authority.state;
     f.check(Result::Expired);
     s = ReadState{};
-    assert(approveRead(f.session,100) == Result::Disabled);
+    assert(approveRead(f.session,100) == Result::Unauthorized);
     for (auto field : {&ReadState::deviceTlsVerified,
                        &ReadState::clientWssVerified,&ReadState::authenticatedPrivateSession,
                        &ReadState::cleanSession,&ReadState::brokerRejectsRetainedRequests}) {
@@ -126,7 +125,7 @@ void checkConsent() {
     auto& s = f.authority.state;
     assert(f.session.approve(prompt) == Result::Expired);
     assert(f.session.prepare(100,prompt) == Result::Allow);
-    assert(prompt.binding.matches(s.binding) && prompt.ownerLogin == s.owner.login);
+    assert(prompt.binding.matches(s.binding) && prompt.ownerLogin == f.authority.owner.login.generation);
     assert(prompt.grantRevision == s.grant.revision && prompt.role == ReadRole::Viewer);
     assert(prompt.durationMs == 100);
     assert(f.session.checkBinding(s.binding) == Result::Disabled);
@@ -155,17 +154,17 @@ void checkConsent() {
     assert(f.session.approve(prompt) == Result::Expired);
     ++s.binding.session;
     assert(f.session.prepare(100,prompt) == Result::Allow);
-    ++s.owner.login;
+    ++f.authority.owner.login.generation;
     assert(f.session.approve(prompt) == Result::Unauthorized);
     ++s.binding.session;
     assert(f.session.prepare(100,prompt) == Result::Allow);
     ++s.grant.revision;
     assert(f.session.approve(prompt) == Result::Unauthorized);
     ++s.binding.session;
-    s.owner.login = 0;
+    f.authority.owner.login.generation = 0;
     assert(f.session.prepare(100,prompt) == Result::Disabled);
-    ++s.owner.login;
-    ++s.owner.device;
+    ++f.authority.owner.login.generation;
+    ++f.authority.owner.login.identity.device;
     assert(f.session.prepare(100,prompt) == Result::Unauthorized);
     f.check(Result::Expired);
 }
@@ -227,6 +226,53 @@ void checkRequests() {
     f.check(Result::Allow,true);
 }
 
+void checkOwnerChange(void (*change)(TestOwner&),Result expected) {
+    for (unsigned sample : {1u,2u}) {
+        Fixture f;
+        assert(approveRead(f.session,100) == Result::Allow);
+        auto& owner = f.authority.owner;
+        owner.change = change;
+        owner.countdown = sample;
+        f.check(expected,sample == 2);
+        owner = TestOwner(101);
+        f.check(Result::Expired);
+        assert(approveRead(f.session,100) == Result::Replay);
+    }
+}
+
+void checkOwner() {
+    for (auto source : {LoginSource::None,LoginSource::Web,LoginSource::Remote,
+                        static_cast<LoginSource>(99)}) {
+        Fixture f;
+        f.authority.owner.login.source = source;
+        f.authority.state.grant.role = ReadRole::Admin;
+        assert(approveRead(f.session,100) == Result::Disabled);
+        f.check(Result::Expired);
+    }
+    for (auto field : {&OwnerIdentity::device,&OwnerIdentity::subject,
+                       &OwnerIdentity::credentialRevision}) {
+        Fixture f;
+        auto& owner = f.authority.owner;
+        ++(owner.registered.*field);
+        assert(approveRead(f.session,100) == Result::Unauthorized);
+        owner.registered.*field = owner.login.identity.*field = 0;
+        assert(approveRead(f.session,100) == Result::Unauthorized);
+    }
+    checkOwnerChange([](TestOwner& o){ o.login.generation = 0; },Result::Disabled);
+    checkOwnerChange([](TestOwner& o){ o.login.source = LoginSource::Web; },Result::Disabled);
+    checkOwnerChange([](TestOwner& o){ ++o.login.generation; },Result::Unauthorized);
+    checkOwnerChange([](TestOwner& o){ ++o.login.identity.device; },Result::Unauthorized);
+    checkOwnerChange([](TestOwner& o){ ++o.registered.credentialRevision; },Result::Unauthorized);
+    checkOwnerChange([](TestOwner& o){
+        ++o.registered.subject;
+        o.login.identity = o.registered;
+    },Result::Unauthorized);
+    checkOwnerChange([](TestOwner& o){
+        ++o.registered.credentialRevision;
+        o.login.identity = o.registered;
+    },Result::Unauthorized);
+}
+
 void checkRevocation(void (*change)(ReadState&),Result expected) {
     for (bool during : {false,true}) {
         Fixture f;
@@ -252,6 +298,9 @@ int main() {
     assert(recoverLocalSettingsAtBoot(true));
     checkAdmission();
     checkConsent();
+    checkOwner();
+    alteredPrompt([](ReadConsent& p){ ++p.owner.subject; });
+    alteredPrompt([](ReadConsent& p){ ++p.owner.credentialRevision; });
     alteredPrompt([](ReadConsent& p){ ++p.binding.device; });
     alteredPrompt([](ReadConsent& p){ ++p.binding.principal; });
     alteredPrompt([](ReadConsent& p){ ++p.binding.connection; });
@@ -261,10 +310,6 @@ int main() {
     alteredPrompt([](ReadConsent& p){ p.role = ReadRole::Admin; });
     alteredPrompt([](ReadConsent& p){ ++p.durationMs; });
     checkRequests();
-    checkRevocation([](ReadState& s){ s.owner.login = 0; },Result::Disabled);
-    checkRevocation([](ReadState& s){ ++s.owner.login; },Result::Unauthorized);
-    checkRevocation([](ReadState& s){ ++s.owner.device; },Result::Unauthorized);
-    checkRevocation([](ReadState& s){ s.owner.verifiedLocalOwner = false; },Result::Disabled);
     checkRevocation([](ReadState& s){ s.deviceTlsVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.clientWssVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.authenticatedPrivateSession = false; },Result::Unauthorized);

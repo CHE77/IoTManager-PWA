@@ -1,36 +1,12 @@
 #pragma once
 #include "RpcSettingsProtocol.h"
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
-#include "RpcSessionKeys.h"
 
 namespace iotm_rpc { namespace settings_channel {
 namespace protocol = settings_protocol;
 constexpr size_t counterBytes = 4;
 constexpr size_t tagBytes = 16;
 constexpr size_t overhead = counterBytes + tagBytes;
-
-// Trusted handoff only. One fresh authenticated session, two dedicated
-// direction keys, one writer per direction. Never populate from a packet.
-struct Material {
-    ReadBinding binding;
-    session_keys::Keys keys;
-    uint8_t context[8] = {};
-    Material() = default;
-    Material(const Material&) = delete;
-    Material& operator=(const Material&) = delete;
-    ~Material() { clear(); }
-    void clear() {
-        session_keys::clear(&keys,sizeof(keys));
-        binding = ReadBinding{};
-        session_keys::clear(context,sizeof(context));
-    }
-};
-
-// Called synchronously by the local owner on denial, logout or revocation.
-inline void revoke(SettingsReadSession& session, Material& material) {
-    session.close();
-    material.clear();
-}
 
 struct Frame {
     Delivery delivery = Delivery::Unknown;
@@ -59,7 +35,7 @@ struct Workspace {
 // The 16-byte tag immediately follows the ciphertext. No network side effects.
 template<class Aead>
 Result receive(SettingsReadSession& session,const protocol::Target& target,
-               const Material& material,const Frame& frame,Workspace& work,
+               const Frame& frame,Workspace& work,
                EncryptedReply& out) {
     out = EncryptedReply{};
     struct Wipe {
@@ -69,13 +45,11 @@ Result receive(SettingsReadSession& session,const protocol::Target& target,
     if (frame.delivery != Delivery::NonRetained || !frame.topic || !frame.topicSize ||
         frame.topicSize > protocol::maxTopic || !frame.bytes ||
         frame.size != protocol::requestSize + overhead) return Result::InvalidRequest;
-    const auto& keys = material.keys;
-    if (!material.binding.matches(target.binding) ||
-        !session_keys::nonzero(keys.clientToDevice) || !session_keys::nonzero(keys.deviceToClient) ||
-        !memcmp(keys.clientToDevice,keys.deviceToClient,session_keys::keyBytes))
-        return Result::Unauthorized;
-    const auto active = session.checkBinding(material.binding);
+    const auto active = session.checkBinding(target.binding);
     if (active != Result::Allow) return active;
+    const auto& material = session.material();
+    if (!material.binding.matches(target.binding)) return Result::Unauthorized;
+    const auto& keys = material.keys;
 
     // NIST SP 800-38D 8.2.1. The context is fixed per session and the
     // invocation field is the same strictly increasing G4 sequence.

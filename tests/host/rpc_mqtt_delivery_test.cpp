@@ -56,6 +56,70 @@ struct Wire : Client {
     }
 };
 
+void checkIdleCleanup() {
+    ChannelFixture f;
+    Wire wire;
+    const auto opens = disk.opens;
+    {
+        MqttDeliveryClient link(wire,f.session);
+        auto& mqtt = link.mqtt();
+        mqtt.setServer("fixture.invalid",1883);
+        auto start = [&] {
+            ++f.authority.state.binding.session;
+            f.activate();
+            assert(link.poll());
+            assert(session_keys::nonzero(f.session.material().keys.clientToDevice));
+        };
+        auto stopped = [&] {
+            // Check material before any operation that might itself close the session.
+            assertCleared(f.session.material());
+            assert(f.session.checkBinding(f.target.binding) == Result::Expired);
+            assert(disk.opens == opens);
+        };
+        assert(mqtt.connect("fixture"));
+        stopped();
+        start();
+        f.authority.state.nowMs += 999;
+        assert(link.poll() && f.session.material().binding.session);
+        ++f.authority.state.nowMs;
+        assert(link.poll() && wire.online);
+        stopped();
+        start();
+        f.authority.owner.login = OwnerLogin{};
+        assert(link.poll());
+        stopped();
+        f.authority.owner = TestOwner(1);
+        start();
+        ++f.authority.owner.registered.credentialRevision;
+        assert(link.poll());
+        stopped();
+        f.authority.owner = TestOwner(1);
+        start();
+        ++f.authority.state.grant.revision;
+        assert(link.poll());
+        stopped();
+        start();
+        f.authority.revokeAt = f.authority.samples + 2; // during poll
+        assert(link.poll());
+        stopped();
+        f.authority.owner = TestOwner(1);
+        start();
+        --f.authority.state.nowMs;
+        assert(link.poll());
+        stopped();
+        start();
+        mqtt.disconnect();
+        stopped();
+        assert(mqtt.connect("fixture"));
+        start();
+        wire.online = false;
+        assert(!link.poll());
+        stopped();
+        assert(mqtt.connect("fixture"));
+        start();
+    }
+    assertCleared(f.session.material()); // adapter destroyed
+}
 }
 
 int main() {
@@ -63,6 +127,7 @@ int main() {
     disk.live.bytes = R"({"name":"Lab","weblogin":"u","webpass":"dummy"})";
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
+    checkIdleCleanup();
     for (unsigned failAt : {1u,2u}) {
         ChannelFixture f;
         Wire broken;
@@ -71,12 +136,12 @@ int main() {
         peer.setServer("fixture.invalid",1883);
         assert(peer.connect("fixture"));
         ++f.authority.state.binding.session;
-        f.target.binding = f.material.binding = f.authority.state.binding;
-        assert(approveRead(f.session,1000) == Result::Allow);
+        assertCleared(f.session.material());
+        f.activate();
         bool called = false;
         peer.setCallback([&](char* name,uint8_t* data,unsigned n) {
             called = true;
-            assert(link.respond<HostAead>(f.target,f.material,name,data,n,f.work,f.reply)
+            assert(link.respond<HostAead>(f.target,name,data,n,f.work,f.reply)
                    == Result::Unavailable);
         });
         broken.shortWrite = failAt;
@@ -84,11 +149,10 @@ int main() {
         assert(!link.poll() && called && !broken.online && !broken.shortWrite);
         assert(!f.reply.size && !f.reply.topic[0]);
         assert(f.session.checkBinding(f.target.binding) == Result::Expired);
-        assert(!session_keys::nonzero(f.material.keys.clientToDevice));
-        assert(!session_keys::nonzero(f.material.keys.deviceToClient));
+        assertCleared(f.session.material());
     }
     Authority authority;
-    SettingsReadSession session(authority);
+    SettingsReadSession session(authority,authority.owner);
     ReadRequest request;
     request.binding = authority.state.binding;
     request.operation = Operation::ReadSettingsSafe;

@@ -2,11 +2,60 @@
 #include "../../src/RpcSettingsBackend.cpp"
 #include "settings_channel_fixture.h"
 
+namespace {
+void checkHandoff() {
+    Authority a;
+    SettingsReadSession session(a,a.owner);
+    sc::Material handoff;
+    auto fill = [&] {
+        handoff.binding = a.state.binding;
+        handoff.keys.clientToDevice[0] = 1;
+        handoff.keys.deviceToClient[0] = 2;
+        handoff.context[0] = 3;
+    };
+    auto expect = [&](Result expected) {
+        assert(session.install(handoff) == expected);
+        assertCleared(handoff);
+    };
+    fill();
+    expect(Result::Expired);
+    ReadConsent prompt;
+    assert(session.prepare(100,prompt) == Result::Allow);
+    fill();
+    expect(Result::Disabled);
+    assert(session.approve(prompt) == Result::Allow);
+    fill();
+    ++handoff.binding.connection;
+    expect(Result::Unauthorized);
+    fill();
+    handoff.keys.clientToDevice[0] = 0;
+    expect(Result::Unauthorized);
+    fill();
+    handoff.keys.deviceToClient[0] = 1;
+    expect(Result::Unauthorized);
+    assertCleared(session.material());
+    fill();
+    expect(Result::Allow);
+    fill();
+    handoff.keys.clientToDevice[0] = 4;
+    expect(Result::Replay);
+    assert(session.material().keys.clientToDevice[0] == 1);
+    ++a.state.binding.session;
+    assert(session.prepare(100,prompt) == Result::Allow);
+    assertCleared(session.material());
+    a.state.nowMs += 100;
+    session.tick();
+    assert(session.approve(prompt) == Result::Expired);
+    assert(session.prepare(100,prompt) == Result::Replay);
+}
+}
+
 int main() {
     disk = Disk{};
     disk.live.bytes = R"({"name":"Узел","timezone":2,"weblogin":"u","webpass":"dummy"})";
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
+    checkHandoff();
     ChannelFixture f;
     for (auto d : {Delivery::Unknown,Delivery::Retained}) {
         f.frame.delivery = d;
@@ -16,9 +65,9 @@ int main() {
     --f.frame.size;
     f.check(Result::InvalidRequest);
     ++f.frame.size;
-    ++f.material.binding.connection;
+    ++f.target.binding.connection;
     f.check(Result::Unauthorized);
-    --f.material.binding.connection;
+    --f.target.binding.connection;
     auto original = f.frame.topic;
     f.frame.topic = "/Lab/Board-2/rpc/v1/reader_1/settingsSafe/get";
     f.check(Result::Unauthorized);
@@ -39,17 +88,16 @@ int main() {
     f.check(Result::Replay);
     f.authority.state.nowMs = 1000;
     f.check(Result::Expired);
+    assertCleared(f.session.material());
     ChannelFixture revoked;
     revoked.authority.revokeAt = revoked.authority.samples + 4; // after sealing
     revoked.check(Result::Disabled,true);
+    assertCleared(revoked.session.material());
     revoked.check(Result::Expired);
     ChannelFixture closed;
-    sc::revoke(closed.session,closed.material);
+    closed.session.close();
     assert(closed.session.checkBinding(closed.target.binding) == Result::Expired);
-    assert(!closed.material.binding.session);
-    for (auto byte : closed.material.context) assert(!byte);
-    assert(!session_keys::nonzero(closed.material.keys.clientToDevice));
-    assert(!session_keys::nonzero(closed.material.keys.deviceToClient));
-    closed.check(Result::Unauthorized);
+    assertCleared(closed.session.material());
+    closed.check(Result::Expired);
     std::puts("SettingsSafe G5 authenticated records, exact topic, lifecycle and cleanup passed");
 }

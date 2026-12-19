@@ -47,7 +47,10 @@ to the backend translation unit. Keep a single noncopyable owner per device
 for the entire boot, with serialized calls in the cooperative settings
 context. No production ReadAuthority or network route is installed.
 
-- ReadAuthority samples trusted local state. Require explicit local opt-in,
+- ReadAuthority samples the remote session and ACL. LocalOwnerAuthority
+  checks the local login against the registered device owner as described
+  in [G9](MQTT-RPC-SETTINGS-CHANNEL.md#g9-owner-verification-and-session-cleanup).
+  Require explicit local opt-in,
   verified device TLS, verified client WSS and an authenticated private
   session. Neither a configured CA nor a key proof establishes those facts.
 - Resolve nonzero handles locally using exact identifiers. Device includes

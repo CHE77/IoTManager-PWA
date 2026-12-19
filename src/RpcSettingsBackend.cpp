@@ -419,14 +419,15 @@ static Result readSettingsSafe(const Context& evidence, Delivery delivery, Sessi
     return ok ? Result::Allow : Result::Unavailable;
 }
 
-static Result checkReadState(const ReadState& state) {
-    if (!state.owner.verifiedLocalOwner || !state.owner.login) return Result::Disabled;
+static Result checkReadState(const ReadState& state, LocalOwnerAuthority& local, OwnerLogin& login) {
+    const auto owner = local.verify(state.binding.device,login);
+    if (owner != Result::Allow) return owner;
     const auto& grant = state.grant;
     const auto& bound = state.binding;
     if (!state.cleanSession || !state.brokerRejectsRetainedRequests ||
         !state.deviceTlsVerified || !state.clientWssVerified ||
         !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
-        !bound.device || !bound.principal || state.owner.device != bound.device ||
+        !bound.device || !bound.principal ||
         grant.device != bound.device ||
         grant.principal != bound.principal || !grant.revision || !grant.settingsSafe)
         return Result::Unauthorized;
@@ -440,6 +441,7 @@ static Result checkReadState(const ReadState& state) {
 
 void SettingsReadSession::close() {
     lease_.close();
+    material_.clear();
     // Keep the last generation so reopening cannot reset its sequence window.
     approved_ = false;
     const auto generation = consent_.binding.session;
@@ -450,7 +452,8 @@ void SettingsReadSession::close() {
 Result SettingsReadSession::prepare(uint32_t durationMs, ReadConsent& prompt) {
     prompt = ReadConsent{};
     const auto state = authority_.current();
-    const auto allowed = checkReadState(state);
+    OwnerLogin login;
+    const auto allowed = checkReadState(state,local_,login);
     if (allowed != Result::Allow) {
         close();
         return allowed;
@@ -462,7 +465,8 @@ Result SettingsReadSession::prepare(uint32_t durationMs, ReadConsent& prompt) {
     close();
     if (!lease_.open(state.nowMs,durationMs)) return Result::InvalidRequest;
     consent_.binding = state.binding;
-    consent_.ownerLogin = state.owner.login;
+    consent_.owner = login.identity;
+    consent_.ownerLogin = login.generation;
     consent_.grantRevision = state.grant.revision;
     consent_.role = state.grant.role;
     consent_.durationMs = durationMs;
@@ -475,6 +479,7 @@ Result SettingsReadSession::approve(const ReadConsent& displayed) {
     if (status != Result::Allow) return status;
     if (approved_) return Result::Replay;
     if (!consent_.binding.matches(displayed.binding) ||
+        !consent_.owner.matches(displayed.owner) ||
         consent_.ownerLogin != displayed.ownerLogin ||
         consent_.grantRevision != displayed.grantRevision ||
         consent_.role != displayed.role || consent_.durationMs != displayed.durationMs) {
@@ -490,13 +495,38 @@ Result SettingsReadSession::recheck(const ReadState& state) {
         close();
         return Result::Expired;
     }
-    Result result = checkReadState(state);
+    OwnerLogin login;
+    Result result = checkReadState(state,local_,login);
     if (result == Result::Allow && (!consent_.binding.matches(state.binding) ||
-        consent_.ownerLogin != state.owner.login ||
+        !consent_.owner.matches(login.identity) || consent_.ownerLogin != login.generation ||
         consent_.grantRevision != state.grant.revision || consent_.role != state.grant.role))
         result = Result::Unauthorized;
     if (result != Result::Allow) close();
     return result;
+}
+
+void SettingsReadSession::tick() {
+    // Pending prompts also expire when no MQTT requests arrive.
+    if (consent_.durationMs) recheck(authority_.current());
+}
+
+Result SettingsReadSession::install(settings_channel::Material& handoff) {
+    auto status = checkBinding(handoff.binding);
+    if (status == Result::Allow) {
+        const auto& keys = handoff.keys;
+        if (material_.binding.session) status = Result::Replay;
+        else if (!session_keys::nonzero(keys.clientToDevice) ||
+                 !session_keys::nonzero(keys.deviceToClient) ||
+                 !memcmp(keys.clientToDevice,keys.deviceToClient,session_keys::keyBytes))
+            status = Result::Unauthorized;
+        else {
+            material_.binding = handoff.binding;
+            material_.keys = keys;
+            memcpy(material_.context,handoff.context,sizeof(material_.context));
+        }
+    }
+    handoff.clear();
+    return status;
 }
 
 Result SettingsReadSession::checkBinding(const ReadBinding& binding) {

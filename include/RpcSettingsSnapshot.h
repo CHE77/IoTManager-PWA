@@ -4,6 +4,8 @@
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
 #include "RpcAccessPolicy.h"
 #include "RpcSessionLease.h"
+#include "RpcSessionKeys.h"
+#include "RpcSettingsOwner.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -45,17 +47,29 @@ struct ReadGrant {
     bool settingsSafe = false;
 };
 
-// Evidence from a trusted local owner interface, never from the remote peer.
-// Invalidate the login generation on logout, credential changes or reconnect.
-struct LocalOwner {
-    uint64_t device = 0;
-    uint64_t login = 0;
-    bool verifiedLocalOwner = false;
+namespace settings_channel {
+// Trusted handoff only. One fresh authenticated session, two dedicated
+// direction keys, one writer per direction. Never populate from a packet.
+struct Material {
+    ReadBinding binding;
+    session_keys::Keys keys;
+    uint8_t context[8] = {};
+    Material() = default;
+    Material(const Material&) = delete;
+    Material& operator=(const Material&) = delete;
+    ~Material() { clear(); }
+    void clear() {
+        session_keys::clear(&keys,sizeof(keys));
+        binding = ReadBinding{};
+        session_keys::clear(context,sizeof(context));
+    }
 };
+} // namespace settings_channel
 
 // Local-only prompt for ReadSettingsSafe. Not a bearer credential or wire type.
 struct ReadConsent {
     ReadBinding binding;
+    OwnerIdentity owner;
     uint64_t ownerLogin = 0;
     uint64_t grantRevision = 0;
     ReadRole role = ReadRole::None;
@@ -65,7 +79,6 @@ struct ReadConsent {
 struct ReadState {
     ReadBinding binding;
     ReadGrant grant;
-    LocalOwner owner;
     uint64_t nowMs = 0;
     bool deviceTlsVerified = false;
     bool clientWssVerified = false;
@@ -93,12 +106,17 @@ protected:
 
 class SettingsReadSession {
 public:
-    explicit SettingsReadSession(ReadAuthority& authority) : authority_(authority) {}
+    SettingsReadSession(ReadAuthority& authority, LocalOwnerAuthority& local)
+        : authority_(authority), local_(local) {}
     SettingsReadSession(const SettingsReadSession&) = delete;
     SettingsReadSession& operator=(const SettingsReadSession&) = delete;
     // Local adapter only. The deadline starts before displaying the prompt.
     Result prepare(uint32_t durationMs, ReadConsent& prompt);
     Result approve(const ReadConsent& displayed);
+    // Consumes and wipes the handoff even on rejection. No key replacement.
+    Result install(settings_channel::Material& handoff);
+    const settings_channel::Material& material() const { return material_; }
+    void tick();
     void close();
     Result checkBinding(const ReadBinding& binding);
     Result read(const ReadRequest& request, SettingsSafe& output);
@@ -106,8 +124,10 @@ public:
 private:
     Result recheck(const ReadState& state);
     ReadAuthority& authority_;
+    LocalOwnerAuthority& local_;
     SessionLease lease_;
     ReadConsent consent_;
+    settings_channel::Material material_;
     bool approved_ = false;
 };
 

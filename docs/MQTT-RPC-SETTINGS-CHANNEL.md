@@ -39,11 +39,10 @@ and cancellations never allow another encryption with the same invocation.
   verified G3 delivery metadata, exact topic length and encrypted bytes to
   receive. On Allow, release only the encrypted reply on its bound route
   while the session is still valid. Never queue or cache either message.
-- Keep Workspace off the device stack. It is wiped on every return. The
-  adapter borrows Material for one call. Its owner must close the lease and
-  clear the material on expiry, logout, revocation, connection loss or
-  replacement. Destruction also clears the material. Never restore a lease
-  or key pair after boot. The final authorization check runs after sealing.
+- Keep Workspace off the device stack. It is wiped on every return.
+  SettingsReadSession owns the installed material and clears it on close
+  and destruction. Never restore a lease or key pair after boot. The final
+  authorization check runs after sealing.
 - This record layer requires verified TLS/WSS on both hops, clean sessions,
   per-device and per-principal ACLs, broker retained-request restrictions
   and explicit owner permission. The test authority simulates these inputs.
@@ -90,9 +89,9 @@ bytes and 276 encrypted bytes. The reply topic is 160 bytes. G6 streams
 the reply with beginPublish, write and endPublish. The MQTT library buffer
 stays at 256 bytes. A separate in-memory test covers the 281-byte capacity
 limit (446 bytes including MQTT framing) and interrupted header/body writes.
-On a short write the adapter stops the connection, closes the session and
-clears the supplied material. Other lifecycle events still require the G5
-owner to release material.
+On a short write the adapter stops the connection and closes the session.
+After the two reads each run exercises one of three cleanup paths,
+simulated owner logout, simulated idle expiry or MQTT disconnect.
 
 This lab simulates authority, consent and session establishment. It does
 not validate production broker policy, browser certificate selection,
@@ -116,9 +115,36 @@ The owner login generation, ACL revision, role and binding must still
 match. Approval cannot renew the lease. A new login or reconnect requires
 a fresh session and decision. Never persist or restore approval.
 
-Call settings_channel::revoke on denial, logout, expiry, credential
-change or disconnect to close the lease and wipe both directional keys
-and context. The owner must also handle idle expiry. Request checks
-invalidate stale grants even during snapshot creation or sealing. They
-cannot erase caller-owned material or recall already delivered data.
 The browser demo simulates the same decisions without a network path.
+
+## G9 owner verification and session cleanup
+
+Supply LocalOwnerAuthority separately from ReadAuthority. Resolve the
+registered owner and current authenticated local login independently.
+Match nonzero device, subject and credential revision. Use a fresh login
+generation after every logout or reconnect. The local owner identity
+is separate from the remote reader. Even an admin grant, ordinary web
+login or remote login cannot authorize the owner action. A replacement
+owner or credential revision invalidates pending and approved prompts.
+Only the test fixture implements this provider. Production requires a
+trusted local authenticator and registration source.
+
+After approval, pass fresh authenticated Material to install exactly once.
+It checks the current binding, consumes the handoff and wipes the input on
+all outcomes. A duplicate cannot replace installed keys. The MQTT callback
+uses only the session's own material. Keep the session alive longer than
+the adapter. Call close immediately for local denial, revocation, logout
+or credential change. Closing also wipes the binding, context and both
+direction keys while preserving the replay high-water mark.
+
+Service tick even without requests. MqttDeliveryClient polls it before
+and after the MQTT loop. If polling is paused, call tick separately or
+close first. Expiry detection is cooperative and can be delayed by a
+blocking call. Request checks also run around storage access and after
+sealing. Reconnect, adapter destruction and transport failures close the
+session. No cleanup can recall an already delivered reply.
+
+With the tested ESP8266 and ESP32 toolchains, the session object including
+material is 232 bytes (G8 session plus separate material was 208). The
+prompt is 80 bytes, transient handoff 104, workspace 436 and encrypted
+reply 448. These are object sizes, excluding TLS, heap and stack overhead.
