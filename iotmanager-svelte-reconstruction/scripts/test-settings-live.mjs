@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
 import {createLabReader} from '../lab/settingsReader.js';
+import {ownerCommand} from '../lab/ownerName.js';
 
 async function events(origin) {
   const response = await fetch(origin+'/events',{signal:AbortSignal.timeout(80000)});
@@ -35,6 +36,15 @@ export async function check(owner,reader) {
     assert.equal(response.status,status,action+' '+epoch);
   }
   const records = [];
+  async function local(action,epoch,body) {
+    const headers = {Origin:owner,'X-Lab':'settings'};
+    if (body) headers['Content-Type']='application/octet-stream';
+    const reply = await fetch(owner+'/'+action+'/'+epoch,{
+      method:'POST',headers,body,signal:AbortSignal.timeout(5000)
+    });
+    assert.equal(reply.status,200);
+    return reply.json();
+  }
   async function send(path,options) {
     const response = await fetch(reader+path,{
       ...options,headers:{...options.headers,Origin:reader}
@@ -59,6 +69,7 @@ export async function check(owner,reader) {
     assert.ok(pending.remaining > 0 && pending.remaining <= 60000);
     await post(reader,'read',epoch,409);
     await post(reader,'reserve',epoch,409);
+    await post(owner,'snapshot',epoch,409);
   }
   async function approve(epoch) {
     await post(owner,'approve',epoch,204);
@@ -102,6 +113,22 @@ export async function check(owner,reader) {
       ['/reserve/2',0,200,binary,4,1], ['/read/2',26,200,binary,96,1],
       ['/reserve/2',0,200,binary,4,2], ['/read/2',26,200,binary,96,2]
     ]);
+    await post(reader,'snapshot',2,403);
+    await post(reader,'rename',2,403);
+    const original = await local('snapshot',2);
+    assert.deepEqual(original,{name:first.name,revision:1,status:'CURRENT'});
+    const id = '1'.repeat(32);
+    const change = {after:'Сад 🌱',revision:original.revision};
+    const cmd = ownerCommand(id,change);
+    assert.deepEqual(await local('rename',2,cmd),{name:change.after,revision:2,status:'APPLIED'});
+    assert.equal((await display.expect('active')).changed,true);
+    assert.equal((await local('rename',2,cmd)).status,'CONFIRMED');
+    const stale = ownerCommand('2'.repeat(32),{...change,after:'Другая вкладка'});
+    assert.equal((await local('rename',2,stale)).status,'CONFLICT');
+    const updated = await otherTab.read();
+    assert.equal(updated.name,change.after);
+    assert.equal(updated.timezone,first.timezone);
+    assert.notEqual(updated.revision,first.revision);
     await post(owner,'revoke',2,204);
     await both('closing');
     await both('revoked');
@@ -110,6 +137,10 @@ export async function check(owner,reader) {
     await post(reader,'read',2,409);
     await start(3);
     await approve(3);
+    assert.deepEqual(await local('receipt',3,ownerCommand(id)),{
+      name:change.after,revision:2,status:'CONFIRMED'
+    });
+    assert.equal((await local('rename',3,cmd)).status,'CONFIRMED');
     const started = performance.now();
     await both('closing');
     await both('expired');
@@ -121,7 +152,7 @@ export async function check(owner,reader) {
     await display.expect('closing');
     await display.expect('closed');
     await post(reader,'read',4,409);
-    console.log('G11 passed: isolated origins, consent, denial, two binary broker reads, stale action, revoke, idle expiry and owner disconnect');
+    console.log('G11 passed: consent, denial, revoke, expiry, disconnect and H2/H3 local rename, conflict, deduplication and readback after restart');
   } finally {
     control.close();
     display.close();

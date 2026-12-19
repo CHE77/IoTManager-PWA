@@ -35,6 +35,7 @@ function announce(next) {
 function finish(run, reason) {
   if (!run || run !== active) return;
   active = null;
+  run.ownerReply?.(null);
   clearTimeout(run.timer);
   run.relay?.close();
   run.socket.destroy();
@@ -86,12 +87,17 @@ async function start() {
     await once(run.socket,'secureConnect');
     if (active !== run) return;
     if (!run.socket.authorized) return fail();
-    const child = spawn('./device',[String(epoch),'--live'],{stdio:['pipe','pipe','pipe','pipe']});
+    const child = spawn('./device',[String(epoch),'--live'],{stdio:['pipe','pipe','pipe','pipe','pipe']});
     run.device = child;
     child.on('error',fail);
     child.on('close',code => finish(run,code === 0 && run.outcome || 'failed'));
     for (const pipe of child.stdio) pipe.on('error',fail);
     createInterface({input:child.stderr}).on('line',line => deviceEvent(run,line));
+    createInterface({input:child.stdio[4]}).on('line',line => {
+      const match = /^([A-Z_]+) (\d+) ([\s\S]*)$/.exec(line);
+      if (!match || !run.ownerReply) return fail();
+      run.ownerReply({status:match[1],revision:Number(match[2]),name:match[3]});
+    });
     run.socket.pipe(child.stdin);
     child.stdout.pipe(run.socket);
   } catch { fail(); }
@@ -138,6 +144,33 @@ async function exchange(req,run) {
 }
 
 const servers = [];
+// A separate local, synthetic owner action. The reader cannot select it,
+// and no write command is sent to MQTT. The child checks the lease again.
+async function localName(req,run,action) {
+  const n = Number(req.headers['content-length'] || 0);
+  const command = {snapshot:'S',rename:'W',receipt:'Q'}[action];
+  if (!Number.isInteger(n) || (command === 'S' ? n !== 0 : command === 'Q' ? n !== 32 :
+      n < 37 || n > 132) || (n && req.headers['content-type'] !== 'application/octet-stream'))
+    return null;
+  const parts = [];
+  for await (const part of req) parts.push(part);
+  if (!req.complete || !readable(run) || run.ownerReply) return null;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(run,'failed'),3000);
+    run.ownerReply = reply => {
+      clearTimeout(timer);
+      run.ownerReply = null;
+      if (reply?.status === 'APPLIED' && readable(run)) {
+        // Discard stale panels. The next name still requires a verified read.
+        const event = 'data: '+JSON.stringify({...state(),changed:true})+'\n\n';
+        for (const page of pages.reader) page.write(event);
+      }
+      resolve(readable(run) ? reply : null);
+    };
+    run.device.stdio[3].write(Buffer.concat([Buffer.from([command.charCodeAt(0),n]),...parts]));
+  });
+}
+
 async function listen(role, readerUrl = '') {
   const server = createServer(async (req,res) => {
     const origin = 'http://' + host + ':' + server.address().port;
@@ -174,10 +207,15 @@ async function listen(role, readerUrl = '') {
     }
     if (req.method !== 'POST' || req.headers.origin !== origin ||
         req.headers['x-lab'] !== 'settings' || req.headers['transfer-encoding']) return send(403);
-    const match = /^\/(start|approve|deny|revoke|reserve|read)\/(\d+)$/.exec(req.url);
+    const match = /^\/(start|approve|deny|revoke|reserve|read|snapshot|rename|receipt)\/(\d+)$/.exec(req.url);
     if (!match || (role === 'reader') !== ['reserve','read'].includes(match[1])) return send(403);
     if (match[2] !== String(epoch) || !pages.owner.size) return send(409);
     const action = match[1];
+    if (['snapshot','rename','receipt'].includes(action)) {
+      if (role !== 'owner' || !readable(active)) return send(409);
+      const reply = await localName(req,active,action).catch(() => null);
+      return reply ? send(200,JSON.stringify(reply),'application/json') : send(409);
+    }
     if (action !== 'read' && Number(req.headers['content-length'] || 0)) return send(400);
     if (role === 'owner') return send(decide(action) ? 204 : 409);
     const run = active;

@@ -4,6 +4,7 @@
  import {createLabReader} from './settingsReader.js';
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
  import NameDraft from './NameDraft.svelte';
+ import OwnerName from './OwnerName.svelte';
 
  export let readerUrl;
  const owner = Boolean(readerUrl);
@@ -22,6 +23,8 @@
  let transport = null;
  let busy = false;
  let error = false;
+ let pendingId = '';
+ let changed = false;
  $: timed = ['pending','approving','active'].includes(stage);
 
  async function request(action, id) {
@@ -40,6 +43,7 @@
   transport?.close();
   transport = null;
   error = false;
+  changed = Boolean(next.changed);
   epoch = next.epoch;
   stage = next.stage;
   deadline = performance.now() + next.remaining;
@@ -72,7 +76,7 @@
    <progress max="60" value={seconds} aria-label="Осталось секунд"></progress>
   {/if}
   {#if owner}
-   <p>Можно прочитать только имя и часовой пояс. На решение и чтение даётся 60 секунд. Закрытие последней вкладки владельца завершает сессию.</p>
+   <p>Клиент сможет прочитать только имя и часовой пояс. На решение и чтение даётся 60 секунд. Закрытие последней вкладки владельца завершает сессию.</p>
    <div class="actions">
     {#if stage === 'pending'}
      <button disabled={busy || !seconds} on:click={() => decide('approve')}>Разрешить чтение</button>
@@ -96,12 +100,18 @@
  </section>
  {#if owner}
   <a href={readerUrl} target="_blank" rel="noopener noreferrer">Открыть страницу чтения ↗</a>
+  {#if stage === 'active' && seconds}
+   {#key epoch}<OwnerName {epoch} bind:pendingId/>{/key}
+  {:else if pendingId}
+   <p role="status">Результат сохранения неизвестен. Проверьте его в следующей сессии в этой вкладке.</p>
+  {/if}
  {:else}
+  {#if changed}<p role="status">Владелец изменил название. Предыдущие данные сброшены.</p>{/if}
   <SettingsSafe {scope} {root} {transport} state={stage === 'offline' ? 'offline' : 'observed'} let:snapshot>
    <NameDraft {snapshot}/>
   </SettingsSafe>
  {/if}
- <footer>Данные тестовые. Запросы идут через локальный брокер и код прошивки на компьютере. Физические устройства не подключены.</footer>
+ <footer>Данные тестовые. Чтение идёт через локальный брокер. Владелец меняет имя только на компьютере. Физические устройства не подключены.</footer>
 </main>
 
 <style>

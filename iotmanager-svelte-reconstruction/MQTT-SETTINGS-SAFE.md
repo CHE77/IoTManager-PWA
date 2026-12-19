@@ -171,5 +171,28 @@ directional formatting characters and unpaired surrogates.
 
 The preview holds the old and new name and the public snapshot revision
 only in memory. Refresh, disconnect, expiry and revocation dispose of the
-entire draft. The public revision cannot authorize a future write. No
-rename command, persistence, admin rights or Classic editor is enabled.
+entire draft. The public revision cannot authorize a future write.
+Neither the reader nor Classic can submit the preview.
+
+## H2/H3 live owner rename
+
+In the G11 live lab, allow reading and select Изменить имя на стенде on
+the owner page. Review the old and new names, select Сохранить на стенде
+and confirm. The owner uses a separate local HTTP route. This changes
+only the synthetic controller until the launcher exits. Anyone with
+local access to the owner URL can act as the simulated owner.
+
+The owner snapshot supplies the writer generation. A rename contains
+that generation (four bytes, big-endian), a 32-character lowercase hex
+operation ID and 1–96 UTF-8 bytes. The reader gets an invalidation
+event without a name and must read again through the verified channel.
+Try loading the same version in two owner tabs. After one saves, the
+other must reload before editing the updated version.
+
+If the response is lost, use Проверить результат in the same owner
+tab, starting another session when needed. Only the operation ID is
+sent for this check. It stays in memory across session changes and is
+lost on page reload. The temporary device stores eight receipts.
+Confirmation covers the operation, while the name shown is current.
+An absent receipt cannot establish failure. Review the current name
+before making another change. The client never retries automatically.
