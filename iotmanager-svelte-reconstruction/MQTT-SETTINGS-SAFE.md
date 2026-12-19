@@ -119,4 +119,31 @@ of a trusted local action and cannot approve a real device or broker session.
 
 Run node --test tests/settings-panel.test.js for selection and lifecycle
 tests. The G6 broker runner also feeds real G6 results through the panel
-state module in Node. Browser rendering and broker tests remain separate.
+state module in Node.
+
+## G10 interactive MQTT lab
+
+From the matching firmware checkout, supply the absolute path to this
+client directory. Use the installed development dependencies.
+
+```sh
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction --interactive
+```
+
+Open the printed owner URL and select Открыть страницу чтения. Keep
+both tabs open. Start a session and allow reading in the owner tab. The
+reader should now obtain Теплица and UTC+02:00. Revoke in the owner tab
+and check that the snapshot disappears. A new session requires a new
+decision. The 60 seconds include time spent deciding. Closing the last
+owner tab ends its grant. Stop the temporary lab with Ctrl+C.
+
+This mode serves an in-memory Vite build on two separate loopback HTTP
+origins. The browser uses the real SettingsSafe panel and receives only
+the verified projection. Node runs the G6 MQTT.js WSS transport against
+the temporary broker and the C++ host fixture. Owner decisions reach G9
+on a separate pipe. Local roles are synthetic. Use a trusted workstation.
+Nothing is installed in the browser or added to the production PWA.
+
+Use --check-live instead of --interactive for automated HTTP and broker
+checks including a full minute of idle time. Omit both flags to run the
+original G6 reconnect suite.
