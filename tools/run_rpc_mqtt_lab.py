@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""G6/G10 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
+"""G6/G11 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
 import argparse
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
@@ -83,8 +83,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('client', type=Path, help='iotmanager-svelte-reconstruction checkout')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--interactive', action='store_true', help='G10 owner and reader pages on loopback')
-    mode.add_argument('--check-live', action='store_true', help='G10 automated interactive lab checks')
+    mode.add_argument('--interactive', action='store_true', help='G11 owner and reader pages on loopback')
+    mode.add_argument('--check-live', action='store_true', help='G11 automated interactive lab checks')
     args = parser.parse_args()
     live = args.interactive or args.check_live
     script = (args.client / 'scripts' / ('settings-live.mjs' if live else 'test-settings-mqtt.mjs')).resolve(strict=True)

@@ -149,7 +149,7 @@ material is 232 bytes (G8 session plus separate material was 208). The
 prompt is 80 bytes, transient handoff 104, workspace 436 and encrypted
 reply 448. These are object sizes, excluding TLS, heap and stack overhead.
 
-## G10 interactive consent lab
+## G10/G11 interactive consent lab
 
 Use matching Extended firmware and client checkouts with the G6 dependencies.
 Run from the firmware root. The browser mode also requires the client's Vite
@@ -176,7 +176,16 @@ The FIFO unit tests keep their deterministic clock.
 The parent sends fixed decisions on a dedicated local pipe. MQTT bytes
 use separate pipes. The device confirms cleanup before the lab announces
 the terminal state. The browser uses a local HTTP bridge and the actual
-SettingsSafe component. MQTT.js, session material and disposable TLS
-credentials stay in the test processes. Use on a trusted workstation only.
+SettingsSafe component. MQTT.js and disposable TLS credentials stay in
+the local relay. Use on a trusted workstation only.
 Anyone with local access to the owner URL can act as the simulated owner.
 No production firmware hooks, user profiles or real devices are involved.
+
+G11 runs the G5 channel and G4 validation in the reader tab. The relay
+reserves a connection-wide sequence and forwards only bounded binary
+records on the fixed request and reply topics. The fixture ignores
+rejected reads without sending any response. The browser and host use
+public synthetic vectors. This lab tests interoperability and lifecycle.
+It provides no production key agreement or confidentiality against local
+users. The automated runner executes the same reader module in Node.
+Verify actual browser Web Crypto separately on the interactive pages.

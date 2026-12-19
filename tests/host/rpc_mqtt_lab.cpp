@@ -86,7 +86,9 @@ int main(int argc,char** argv) {
         assert(topic == name && n == 26);
         const auto status = adapter.respond<HostAead>(target,name,data,n,work,reply);
         assert(!reply.size && !reply.topic[0]);
-        if (live && (status == Result::Expired || status == Result::Disabled)) return;
+        // G11 accepts opaque browser records through the relay. Rejected
+        // requests produce no reply and must not terminate the fixture.
+        if (live && status != Result::Allow) return;
         assert(status == Result::Allow);
         ++count;
     });
