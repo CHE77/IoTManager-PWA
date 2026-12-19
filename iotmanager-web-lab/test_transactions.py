@@ -19,6 +19,40 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_str(cmd+'|'+json.dumps(p or {},ensure_ascii=False));return json.loads(await self.receive(ws,'txresp'))
     async def reject(self,ws,cmd,p):
         await ws.send_str(cmd+'|'+json.dumps(p));self.assertTrue((await ws.receive_str(timeout=2)).startswith('/laberror|'))
+    async def test_reviewed_revision_and_catalog_guards(self):
+        ws=await self.client.ws_connect('/ws')
+        p={**self.payload(),'expectedRevision':0}
+        for rev in (False,1,-1,'0',None):
+            await self.reject(ws,'/txprepare',{**p,'expectedRevision':rev})
+        for patch in ({'subtype':'missing'},{'widget':'missing'},{'page':42}):
+            q=copy.deepcopy(p)
+            q['config'][0].update(patch)
+            q['layout']=self.device.make_layout(q['config'])
+            await self.reject(ws,'/txprepare',q)
+        self.assertEqual(self.device.snapshot['revision'],0)
+        await self.tx(ws,'/txprepare',p)
+        await self.tx(ws,'/txcommit',{'id':p['id']})
+        info=await self.tx(ws,'/txinfo')
+        await self.tx(ws,'/txundo',{**info,'id':str(uuid.uuid4())})
+        self.assertEqual(baseline(self.device),p['baseline'])
+        await self.reject(ws,'/txprepare',{**p,'id':str(uuid.uuid4())})
+        self.assertEqual(self.device.snapshot['revision'],2)
+        await ws.close()
+
+    async def test_reviewed_layout_preserves_custom_metadata(self):
+        ws=await self.client.ws_connect('/ws')
+        for row in self.device.snapshot['layout']:
+            row.update(w=2,vendor={'key':[1,2]})
+        p={**self.payload(),'expectedRevision':0}
+        await self.reject(ws,'/txprepare',p)
+        for row in p['layout']:
+            row.update(w=2,vendor={'key':[1,2]})
+        await self.tx(ws,'/txprepare',p)
+        await self.tx(ws,'/txcommit',{'id':p['id']})
+        self.assertEqual(self.device.snapshot['layout'],p['layout'])
+        self.assertEqual(self.device.snapshot['revision'],1)
+        await ws.close()
+
     async def test_commit_restart_idempotency(self):
         ws=await self.client.ws_connect('/ws');p=self.payload();self.assertEqual((await self.tx(ws,'/txprepare',p))['state'],'prepared');self.assertEqual(self.device.snapshot['revision'],0)
         r=await self.tx(ws,'/txcommit',{'id':p['id']});self.assertEqual(r['revision'],1);self.assertEqual(await self.tx(ws,'/txcommit',{'id':p['id']}),r);await ws.close()

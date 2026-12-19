@@ -10,6 +10,44 @@ def payload_hash(data):
 def baseline(device):
     return dict(config=device.snapshot['config'],scenario=device.snapshot['scenario'],items=device.items,widgets=device.widgets,identity={k:device.settings[k] for k in ('id','mqttPrefix')})
 
+def reviewed_layout(device, config):
+    """Rebuild a reviewed lab draft, retaining metadata only on the same binding."""
+    ids={row['id'] for row in config}
+    for row in config:
+        if not any(t.get('id') and t.get('subtype')==row['subtype']
+                   and (not t.get('type') or t['type']==row.get('type'))
+                   and (not row.get('moduleName') or t.get('moduleName')==row['moduleName'])
+                   for t in device.items):
+            raise ValueError('Module unavailable')
+        if any(not isinstance(row.get(key,''),str) for key in ('page','descr','widget')):
+            raise ValueError('Invalid display field')
+        if row.get('widget') not in (None,'','nil'):
+            matches=[w for w in device.widgets if w.get('name')==row['widget']]
+            if len(matches)!=1 or not matches[0].get('widget'):
+                raise ValueError('Widget unavailable or ambiguous')
+        if row['subtype']=='Loging' and 'logid' in row:
+            if row['logid']==row['id'] or row['logid'] not in ids:
+                raise ValueError('Invalid logid')
+    previous=device.snapshot['layout']
+    old={row['topic']:row for row in previous}
+    layout=device.make_layout(config)
+    if len(old)!=len(previous) or len({row['topic'] for row in layout})!=len(layout):
+        raise ValueError('Duplicate widget topic')
+    def width(row):
+        return type(row.get('w')) in (int,float) and row['w']>0
+    widths=any(map(width,previous))
+    for index,row in enumerate(layout):
+        saved=old.get(row['topic'])
+        if saved and saved.get('name')==row.get('name') and saved.get('widget')==row.get('widget'):
+            if width(saved):
+                row['w']=saved['w']
+            row={**saved,**row}
+        if widths:
+            row.setdefault('w',1)
+        layout[index]=row
+    return layout
+
+
 class Transactions:
     def __init__(self,device): self.device=device; self.prepared=None
     def receipt(self,id_): return self.device.snapshot.get('tx_receipts',{}).get(id_)
@@ -34,13 +72,17 @@ class Transactions:
             if self.prepared and self.prepared['expires']>time.monotonic():
                 if self.prepared['id']==id_ and self.prepared['digest']==digest:return dict(id=id_,state='prepared',revision=self.prepared['revision'])
                 raise ValueError('Another transaction is prepared')
+            reviewed='expectedRevision' in p
+            if reviewed and (type(p['expectedRevision']) is not int or p['expectedRevision']!=d.snapshot['revision']):
+                raise ValueError('Revision changed; reload before saving')
             if p.get('baseline')!=baseline(d):raise ValueError('Configuration changed; reload before saving')
             if p.get('expectedLayout')!=d.snapshot['layout']:raise ValueError('Layout changed; reload before saving')
             candidate={k:p[k] for k in ('config','layout','scenario')}
             d.validate(candidate)
             for x in candidate['config']:
                 if re.search(r'[\s/+#|]',x['id']):raise ValueError('Invalid element ID')
-            if candidate['layout']!=d.make_layout(candidate['config']):raise ValueError('Layout differs from server calculation')
+            expected=reviewed_layout(d,candidate['config']) if reviewed else d.make_layout(candidate['config'])
+            if candidate['layout']!=expected:raise ValueError('Layout differs from server calculation')
             self.prepared=dict(id=id_,digest=digest,revision=d.snapshot['revision'],expires=time.monotonic()+TTL,candidate=candidate)
             return dict(id=id_,state='prepared',revision=d.snapshot['revision'])
         if cmd=='/txcommit':

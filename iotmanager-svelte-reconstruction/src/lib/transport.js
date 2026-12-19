@@ -3,6 +3,7 @@ import {trace} from './trace.js';
 import {decodeFrame,message,protocolError} from './protocol.js';
 import {canonical,cleanConfig,makeLayout} from './config.js';
 import {assertUnchanged,baseline} from './diagnostics.js';
+import {readLabSnapshot,preparePayload,reviewDraft} from './configDraft.js';
 import {transactionId,commitWithRecovery} from './transactions.js';
 // Transport for Web Lab 0.3. No real ESP writes by default.
 export class LabTransport {
@@ -59,7 +60,47 @@ export class LabTransport {
   async txInfo(){return this.tx('/txinfo')}
   async txStatus(id){return this.tx('/txstatus',{id})}
   async undoConfig(info){if(this.readOnly||!info?.undo)throw Error('Откат недоступен');const id=transactionId();return commitWithRecovery(this,id,'/txundo',{id,undo:info.undo,revision:info.revision})}
-  async saveConfig(config,scenario,widgets,settings,previous=null){if(this.readOnly)throw Error('ESP32: запись отключена в испытательном режиме');if(this.busy)throw Error('Сохранение уже выполняется');this.busy=true;let id;try{this.emit({header:"saveProgress",data:"Проверка исходной конфигурации…"});await this.connect();const clean=cleanConfig(config);const current=await this.loadConfig();if(previous)assertUnchanged(previous,current);const {layout:expectedLayout}=await this.request('/',['layout']);const layout=makeLayout(clean,widgets,settings,expectedLayout);id=transactionId();this.emit({header:"saveProgress",data:"Передача и подготовка транзакции…"});const prep=await this.tx('/txprepare',{id,baseline:previous||baseline(current),expectedLayout,config:clean,layout,scenario});if(prep.state!=='prepared'||prep.id!==id)throw Error('Не подтверждена подготовка транзакции');this.emit({header:"saveProgress",data:"Ожидание подтверждения записи… UUID: "+id});const receipt=await commitWithRecovery(this,id,'/txcommit',{id});this.lastTransaction=receipt;this.emit({header:"saveProgress",data:"Запись подтверждена. Контрольное чтение…"});const loaded=await this.loadConfig();const actual=await this.request('/',['layout']);if(canonical(loaded.config)!==canonical(clean)||loaded.scenario!==scenario||canonical(actual.layout)!==canonical(layout))throw Error('Транзакция '+id+' подтверждена, но текущее состояние отличается; перечитайте устройство.');return loaded}finally{this.busy=false}}
+  async saveConfig(config,scenario,widgets,settings,previous=null,source=null){
+    if(this.readOnly)throw Error('Запись конфигурации отключена');
+    if(this.busy)throw Error('Сохранение уже выполняется');
+    this.busy=true;
+    try{
+      this.emit({header:'saveProgress',data:'Проверка исходной конфигурации…'});
+      await this.connect();
+      const clean=cleanConfig(config);
+      const current=source?await readLabSnapshot(this):await this.loadConfig();
+      if(previous)assertUnchanged(previous,current);
+      if(source&&(source.revision!==current.revision||canonical(source.layout)!==canonical(current.layout)))
+        throw Error('Изменилась ревизия или раскладка. Черновик сохранён в памяти. Экспортируйте правки и перечитайте устройство.');
+      const expectedLayout=source?source.layout:(await this.request('/',['layout'])).layout;
+      const layout=source?reviewDraft(source,{config:clean,scenario}).layout:makeLayout(clean,widgets,settings,expectedLayout);
+      const id=transactionId();
+      const payload=source?preparePayload(source,{config:clean,layout,scenario},id):
+        {id,baseline:previous||baseline(current),expectedLayout,config:clean,layout,scenario};
+      this.emit({header:'saveProgress',data:'Подготовка транзакции…'});
+      const prep=await this.tx('/txprepare',payload);
+      if(prep.state!=='prepared'||prep.id!==id)throw Error('Не подтверждена подготовка транзакции');
+      if(source&&prep.revision!==source.revision){
+        await this.tx('/txabort',{id});
+        throw Error('Ревизия изменилась при подготовке. Запись отменена.');
+      }
+      this.emit({header:'saveProgress',data:'Ожидание подтверждения записи · UUID '+id});
+      const receipt=await commitWithRecovery(this,id,'/txcommit',{id});
+      this.lastTransaction=receipt;
+      this.emit({header:'saveProgress',data:'Запись подтверждена. Контрольное чтение…'});
+      let loaded,actual;
+      try{
+        loaded=source?await readLabSnapshot(this):await this.loadConfig();
+        actual=source?loaded.layout:(await this.request('/',['layout'])).layout;
+      }catch{
+        throw Error('Транзакция '+id+' подтверждена. Контрольное чтение не удалось. Перечитайте устройство перед новой записью.');
+      }
+      if(canonical(loaded.config)!==canonical(clean)||loaded.scenario!==scenario||canonical(actual)!==canonical(layout)||
+         (source&&(loaded.revision!==receipt.revision||receipt.revision!==source.revision+1)))
+        throw Error('Транзакция '+id+' подтверждена, но текущее состояние отличается. Перечитайте устройство.');
+      return loaded;
+    }finally{this.busy=false}
+  }
   // One narrow exception; normal send() retains the physical-device write denylist.
   async testVirtualButton(value){
     if(!this.readOnly||!this.allowVirtualButtonTest||!['0','1'].includes(value))throw protocolError('Испытательная команда запрещена');

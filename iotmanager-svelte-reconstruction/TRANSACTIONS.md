@@ -5,13 +5,53 @@ WebSocket text commands `command|JSON`, reply binary `txresp|0012|JSON`. Errors 
 | Command | Request | Response |
 |---|---|---|
 | /txinfo | empty | revision, undo (latest rollbackable transaction ID or null) |
-| /txprepare | id, baseline (config, scenario, items, widgets, identity), expectedLayout, config, layout, scenario | id, state: prepared, revision |
+| /txprepare | id, baseline (config, scenario, items, widgets, identity), expectedLayout, optional expectedRevision, config, layout, scenario | id, state: prepared, revision |
 | /txcommit | id | id, state: committed, revision, digest, rollback |
 | /txstatus | id | committed receipt or state: unknown |
 | /txabort | id | aborted or existing receipt |
 | /txundo | id, undo, revision | new committed receipt |
 
 Preparation is in memory and connection-scoped, expires after 60 seconds. Commit requires unchanged revision. Server computes layout and compares supplied layout; malformed content and duplicate IDs rejected. Receipt digest covers prepared request (or undo request), not a digital signature. Snapshot is authoritative; the three exports are derived. Last 64 receipts are retained. Undo covers config/layout/scenario only. HTTP reads expose committed snapshot. Legacy WS writes remain for comparison with original UI; their compatibility does not add transaction capabilities to physical ESP.
+
+## I1 reviewed drafts in client.7
+
+Run the matching Web Lab simulator with a disposable state directory,
+then the standard client preview with only the lab proxy enabled. Open
+/?mode=lab#/config. The ESP-only build always selects the ESP proxy and
+must not be used for a simulator test. The direct Classic screen receives
+partial widget publications and has no configuration writer.
+
+Read /txinfo before and after the configuration and layout. Keep the
+revision, controller ID, prefix, two catalogs and three source documents
+separate from the mutable config and scenario. No localStorage draft or
+automatic submission. Review is local. It validates IDs, module and
+widget availability, modifier types, Loging.logid, generated topics
+including chart dates, and the 2 MiB Web Lab request limit in UTF-8.
+This limit belongs to the lab WebSocket. It does not measure ESP heap
+or free flash. Scenario text is opaque. Check references and syntax
+manually before confirmation.
+
+Review lists additions, removals, display field changes, other parameter
+counts, ordering, layout differences and scenario sizes. The optional
+backup uses the original five documents, without the general settings
+file. Module parameters or scripts may contain private data. Keep
+downloads private. Unknown item parameters survive edits. Layout
+extensions follow a unique topic with the same widget and template.
+Changing the binding or deleting it discards that row's extensions.
+
+Only explicit confirmation starts a fresh comparison and /txprepare.
+The simulator checks expectedRevision as well as the baseline, original
+layout and regenerated candidate. Legacy clients can still omit this
+field. The new client checks the prepared revision before commit even
+with an older simulator. After commit it checks the receipt revision,
+config, layout and exact scenario via a second stable read. A conflict
+leaves the draft available for export. A commit receipt confirms a lab
+transaction and makes no claim about physical activation.
+
+For a manual regression, open two tabs on the same simulator revision.
+Rename an element, return from review and verify the draft. Download
+the original backup, confirm the change, and try saving the other tab.
+The second write must fail without changing the first result.
 
 ## ESP32 / MQTT next design (not implemented)
 
