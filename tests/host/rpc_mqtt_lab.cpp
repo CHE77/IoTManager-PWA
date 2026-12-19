@@ -1,14 +1,28 @@
 // Synthetic device for run_rpc_mqtt_lab.py. The parent owns the loopback TLS
 // socket. Only MQTT bytes cross the pipes, with one fresh process per epoch.
 #include <poll.h>
+#include <chrono>
 #include <unistd.h>
 #include "../../src/RpcSettingsBackend.cpp"
 #include "settings_channel_fixture.h"
 #include "RpcMqttDelivery.h"
 
 namespace {
+// G10 uses real elapsed time even while no requests arrive.
+struct LabAuthority : Authority {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point start = Clock::now();
+    bool live = false;
+    ReadState current() override {
+        if (live) state.nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            Clock::now() - start).count();
+        return Authority::current();
+    }
+};
+
 struct Pipe : Client {
     bool online = false;
+    bool interactive = false;
     int connect(IPAddress,uint16_t) override { return 0; }
     int connect(const char*,uint16_t) override { online = true; return 1; }
     size_t write(uint8_t b) override { return write(&b,1); }
@@ -18,7 +32,9 @@ struct Pipe : Client {
     }
     int available() override {
         pollfd fd{STDIN_FILENO,POLLIN,0};
-        if (::poll(&fd,1,5000) != 1 || !(fd.revents & POLLIN)) std::exit(2);
+        const int ready = ::poll(&fd,1,interactive ? 1 : 5000);
+        if (!ready && interactive) return 0;
+        if (ready != 1 || !(fd.revents & POLLIN)) std::exit(2);
         return 1;
     }
     int read() override {
@@ -36,18 +52,21 @@ struct Pipe : Client {
 }
 
 int main(int argc,char** argv) {
-    assert(argc == 2);
+    const bool live = argc == 3 && !strcmp(argv[2],"--live");
+    assert(argc == 2 || live);
     const int epoch = std::atoi(argv[1]);
-    assert(epoch >= 1 && epoch <= 21);
+    assert(epoch >= 1 && epoch <= (live ? 192 : 21));
     disk = Disk{};
     std::string escaped;
     for (unsigned i=0;i<96;i++) escaped += "\\\"";
     disk.live.bytes = R"({"name":")" + escaped +
         R"(","timezone":-12,"weblogin":"u","webpass":"dummy"})";
+    if (live) disk.live.bytes = R"({"name":"Теплица","timezone":2,"weblogin":"u","webpass":"dummy"})";
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
 
-    Authority authority;
+    LabAuthority authority;
+    authority.live = live;
     authority.state.binding.session = epoch;
     SettingsReadSession session(authority,authority.owner);
     Pipe pipe;
@@ -65,8 +84,10 @@ int main(int argc,char** argv) {
     unsigned count = 0;
     mqtt.setServer("fixture.invalid",8883).setCallback([&](char* name,uint8_t* data,unsigned n) {
         assert(topic == name && n == 26);
-        assert(adapter.respond<HostAead>(target,name,data,n,work,reply) == Result::Allow);
+        const auto status = adapter.respond<HostAead>(target,name,data,n,work,reply);
         assert(!reply.size && !reply.topic[0]);
+        if (live && (status == Result::Expired || status == Result::Disabled)) return;
+        assert(status == Result::Allow);
         ++count;
     });
     assert(mqtt.getBufferSize() == 256 && mqtt.connect("fixture-device"));
@@ -74,15 +95,61 @@ int main(int argc,char** argv) {
     ReadConsent prompt;
     assert(session.prepare(60000,prompt) == Result::Allow);
     assert(session.checkBinding(target.binding) == Result::Disabled);
-    assert(session.approve(prompt) == Result::Allow); // simulated local owner
-    sc::Material material;
-    material.binding = target.binding;
-    uint8_t master[32], transcript[32];
-    for (unsigned i=0;i<32;i++) { master[i] = i; transcript[i] = i + 32 + epoch; }
-    assert(session_keys::derive(mac,master,transcript,material.keys));
-    material.context[7] = epoch;
-    assert(session.install(material) == Result::Allow);
-    assertCleared(material);
+    auto approve = [&] {
+        if (session.approve(prompt) != Result::Allow) return false;
+        sc::Material material;
+        material.binding = target.binding;
+        uint8_t master[32], transcript[32];
+        for (unsigned i=0;i<32;i++) { master[i] = i; transcript[i] = i + 32 + epoch; }
+        assert(session_keys::derive(mac,master,transcript,material.keys));
+        material.context[7] = epoch;
+        const auto result = session.install(material);
+        assertCleared(material);
+        return result == Result::Allow;
+    };
+    if (live) {
+        // Only the local parent has descriptor 3. Never parse control actions
+        // from the MQTT stream. Service owner decisions before queued reads.
+        std::fprintf(stderr,"PENDING\n");
+        pipe.interactive = true;
+        bool approved = false;
+        const char* end = "EXPIRED";
+        for (;;) {
+            pollfd events[] = {{3,POLLIN,0},{STDIN_FILENO,POLLIN,0}};
+            if (::poll(events,2,100) < 0) return 4;
+            session.tick();
+            if (session.checkBinding(target.binding) == Result::Expired) break;
+            if (events[0].revents) {
+                char action;
+                if (::read(3,&action,1) != 1) return 5;
+                if (action == 'L') {
+                    authority.owner.login = OwnerLogin{};
+                    session.tick();
+                    end = "CLOSED";
+                    break;
+                }
+                if (action == 'A' && !approved) {
+                    if (!approve()) break;
+                    approved = true;
+                    std::fprintf(stderr,"READY\n");
+                } else {
+                    assert((action == 'D' && !approved) || (action == 'R' && approved));
+                    end = approved ? "REVOKED" : "DENIED";
+                    session.close();
+                    break;
+                }
+            }
+            // PubSubClient also sends keepalives when there is no traffic.
+            if (!adapter.poll()) return 6;
+        }
+        assertCleared(session.material());
+        assert(session.checkBinding(target.binding) == Result::Expired);
+        if (!approved) assert(!count);
+        std::fprintf(stderr,"%s\n",end);
+        mqtt.disconnect();
+        return 0;
+    }
+    assert(approve());
     std::fprintf(stderr,"READY\n");
     for (unsigned i=0;i<2;i++) assert(adapter.poll() && count == i+1);
     assert(mqtt.getBufferSize() == 256);

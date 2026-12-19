@@ -148,3 +148,35 @@ With the tested ESP8266 and ESP32 toolchains, the session object including
 material is 232 bytes (G8 session plus separate material was 208). The
 prompt is 80 bytes, transient handoff 104, workspace 436 and encrypted
 reply 448. These are object sizes, excluding TLS, heap and stack overhead.
+
+## G10 interactive consent lab
+
+Use matching Extended firmware and client checkouts with the G6 dependencies.
+Run from the firmware root. The browser mode also requires the client's Vite
+and Svelte development dependencies.
+
+```sh
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction --check-live
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction --interactive
+```
+
+The first command tests the two HTTP origins, stale actions, approval,
+denial, two actual reads, revocation, idle expiry and owner disconnect.
+It includes a full 60-second lease. The second
+prints temporary loopback URLs. Open the owner page and its reader link.
+Start a session, approve on the owner page, read on the other page and
+revoke. Repeat with denial or wait 60 seconds. The last owner tab closing
+signals logout. Stop with Ctrl+C. The lab exits after 50 minutes or can
+be restarted after 192 sessions.
+
+Each session uses a new synthetic device process with a monotonic clock.
+Service PubSubClient even when idle so its normal keepalive remains active.
+The loopback target defines IOTM_MQTT_LAB_CLOCK in both translation units.
+The FIFO unit tests keep their deterministic clock.
+The parent sends fixed decisions on a dedicated local pipe. MQTT bytes
+use separate pipes. The device confirms cleanup before the lab announces
+the terminal state. The browser uses a local HTTP bridge and the actual
+SettingsSafe component. MQTT.js, session material and disposable TLS
+credentials stay in the test processes. Use on a trusted workstation only.
+Anyone with local access to the owner URL can act as the simulated owner.
+No production firmware hooks, user profiles or real devices are involved.

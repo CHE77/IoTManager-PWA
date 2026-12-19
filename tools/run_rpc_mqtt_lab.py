@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""G6 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
+"""G6/G10 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
 import argparse
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
@@ -69,7 +69,7 @@ def compile_device(work):
     mqtt = deps / 'PubSubClient/src'
     flags = ['g++', '-std=c++11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
              '-fno-omit-frame-pointer', '-no-pie', '-DESP8266=1', '-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1',
-             '-DIOTM_RPC_LOCAL_SETTINGS_RECOVERY=1']
+             '-DIOTM_RPC_LOCAL_SETTINGS_RECOVERY=1', '-DIOTM_MQTT_LAB_CLOCK=1']
     for path in (source / 'settings_fakes', source / 'mqtt_fakes', deps / 'ArduinoJson/src',
                  mqtt, ROOT / 'include'):
         flags += ['-I', path]
@@ -82,8 +82,12 @@ def compile_device(work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('client', type=Path, help='iotmanager-svelte-reconstruction checkout')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--interactive', action='store_true', help='G10 owner and reader pages on loopback')
+    mode.add_argument('--check-live', action='store_true', help='G10 automated interactive lab checks')
     args = parser.parse_args()
-    script = (args.client / 'scripts/test-settings-mqtt.mjs').resolve(strict=True)
+    live = args.interactive or args.check_live
+    script = (args.client / 'scripts' / ('settings-live.mjs' if live else 'test-settings-mqtt.mjs')).resolve(strict=True)
     broker = shutil.which('mosquitto') or '/usr/sbin/mosquitto'
     with tempfile.TemporaryDirectory(prefix='iotm-g6-') as tmp:
         work = Path(tmp)
@@ -103,7 +107,10 @@ def main():
                     time.sleep(0.05)
                 else:
                     raise TimeoutError('Lab broker did not report readiness')
-                subprocess.run(['node', script, *map(str, ports)], cwd=work, check=True, timeout=90)
+                command = ['node', script, *map(str, ports)]
+                if args.check_live:
+                    command.append('--check')
+                subprocess.run(command, cwd=work, check=True, timeout=3100 if args.interactive else 90)
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -115,4 +122,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print('Стенд остановлен.')
