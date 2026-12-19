@@ -23,9 +23,8 @@ public:
         lastSequence_ = 0;
     }
 
-    // Consume only after verifying authentication and binding to this lease.
-    // Gaps are allowed for dropped messages; an old sequence is never reusable.
-    Result consume(uint64_t nowMs, uint32_t sequence) {
+    // Recheck at the response boundary without consuming a second sequence.
+    Result checkTime(uint64_t nowMs) {
         if (!active_) return Result::Closed;
         if (nowMs < lastClock_) {
             close();
@@ -36,6 +35,14 @@ public:
             close();
             return Result::Expired;
         }
+        return Result::Accepted;
+    }
+
+    // Consume only after verifying authentication and binding to this lease.
+    // Gaps are allowed for dropped messages; an old sequence is never reusable.
+    Result consume(uint64_t nowMs, uint32_t sequence) {
+        const Result time = checkTime(nowMs);
+        if (time != Result::Accepted) return time;
         if (!sequence) return Result::InvalidSequence;
         if (sequence <= lastSequence_) return Result::Replay;
         lastSequence_ = sequence;

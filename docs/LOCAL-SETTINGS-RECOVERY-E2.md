@@ -104,6 +104,13 @@ the matching version and revision, heartbeat, three widgets and three
 values. Free heap was 30464 B at scenario load and 24904 B at heartbeat.
 These are two samples. Uptime was absent from the report.
 
-This covers startup only. A local save under E2, COMMITTED_VERIFIED,
-persistence across the following normal reboot, the actual replay path,
-SoftRTC and ESP32 still need separate evidence. Remote RPC stayed off.
+That build covered startup only. On c2d91266c68e-dirty, same profile and
+versions, the owner then observed READY, 30464 B at scenario load and
+25072 B at heartbeat with 53 seconds uptime. A local rename reported
+COMMITTED_VERIFIED. Client.4 received a fresh /info with the new name
+and unchanged device ID. Heartbeat showed 24936 B, with three widgets
+and three values still present. These samples do not measure peak usage.
+
+The second report ends before a confirmed post-save reboot. Persistence
+across a normal reboot, the recovery replay path, SoftRTC and ESP32 still
+need separate evidence. Remote RPC stayed off.

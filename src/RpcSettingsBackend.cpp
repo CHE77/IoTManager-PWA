@@ -391,7 +391,7 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 } // namespace
 
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
-Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
+static Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
                         uint64_t nowMs, uint32_t sequence, SettingsSafe& output) {
     output = SettingsSafe{};
     const auto envelope = checkEnvelope(evidence);
@@ -417,6 +417,77 @@ Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease
     guard.finish(SettingsCommit::NotCommitted); // No writes on any path.
     if (!ok) output = SettingsSafe{};
     return ok ? Result::Allow : Result::Unavailable;
+}
+
+static Result checkReadState(const ReadState& state) {
+    if (!state.localOptIn) return Result::Disabled;
+    const auto& grant = state.grant;
+    const auto& bound = state.binding;
+    if (!state.deviceTlsVerified || !state.clientWssVerified ||
+        !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
+        !bound.device || !bound.principal || grant.device != bound.device ||
+        grant.principal != bound.principal || !grant.revision || !grant.settingsSafe)
+        return Result::Unauthorized;
+    switch (grant.role) {
+        case ReadRole::Viewer:
+        case ReadRole::Operator:
+        case ReadRole::Admin: return Result::Allow;
+        default: return Result::Unauthorized;
+    }
+}
+
+void SettingsReadSession::close() {
+    lease_.close();
+    // Keep the last generation so reopening cannot reset its sequence window.
+    grantRevision_ = 0;
+    role_ = ReadRole::None;
+}
+
+Result SettingsReadSession::open(uint32_t durationMs) {
+    close();
+    const auto state = authority_.current();
+    const auto allowed = checkReadState(state);
+    if (allowed != Result::Allow) return allowed;
+    if (state.binding.session <= binding_.session) return Result::Replay;
+    if (!lease_.open(state.nowMs,durationMs)) return Result::InvalidRequest;
+    binding_ = state.binding;
+    grantRevision_ = state.grant.revision;
+    role_ = state.grant.role;
+    return Result::Allow;
+}
+
+Result SettingsReadSession::recheck(const ReadState& state) {
+    if (lease_.checkTime(state.nowMs) != SessionLease::Result::Accepted)
+        return Result::Expired;
+    Result result = checkReadState(state);
+    if (result == Result::Allow && (!binding_.matches(state.binding) ||
+        grantRevision_ != state.grant.revision || role_ != state.grant.role))
+        result = Result::Unauthorized;
+    if (result != Result::Allow) close();
+    return result;
+}
+
+Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& output) {
+    output = SettingsSafe{};
+    const auto state = authority_.current();
+    const Result current = recheck(state);
+    if (current != Result::Allow) return current;
+    if (!binding_.matches(request.binding)) return Result::Unauthorized;
+    if (request.operation != Operation::ReadSettingsSafe) return Result::Unsupported;
+
+    Context evidence;
+    evidence.localOptIn = state.localOptIn;
+    evidence.authenticated = state.authenticatedPrivateSession;
+    evidence.privateChannel = state.deviceTlsVerified && state.clientWssVerified;
+    evidence.deviceAndPrincipalBound = true; // checked against session and ACL above
+    evidence.validEnvelope = request.validEnvelope;
+    evidence.readScope = state.grant.settingsSafe;
+    const auto result = readSettingsSafe(evidence,request.delivery,lease_,
+        state.nowMs,request.sequence,output);
+    if (result != Result::Allow) return result;
+    const auto finalCheck = recheck(authority_.current());
+    if (finalCheck != Result::Allow) output = SettingsSafe{};
+    return finalCheck;
 }
 
 bool recoverLocalSettingsAtBoot(bool mounted) {

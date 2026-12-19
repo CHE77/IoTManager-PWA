@@ -1,0 +1,205 @@
+// G2 through the real E2 backend. No broker, network, or device credentials.
+#include "../../src/RpcSettingsBackend.cpp"
+#include <cassert>
+#include <cstdio>
+#include <type_traits>
+
+using namespace iotm_rpc;
+static_assert(!std::is_copy_constructible<SettingsReadSession>::value, "single replay window");
+
+namespace {
+ReadState permitted() {
+    ReadState s;
+    s.localOptIn = s.deviceTlsVerified = s.clientWssVerified = true;
+    s.authenticatedPrivateSession = true;
+    s.binding.device = s.grant.device = 101;
+    s.binding.principal = s.grant.principal = 202;
+    s.binding.connection = 303;
+    s.binding.session = 404;
+    s.grant.revision = 2;
+    s.grant.role = ReadRole::Viewer;
+    s.grant.settingsSafe = true;
+    s.nowMs = 4294967290ULL;
+    return s;
+}
+
+struct Authority : ReadAuthority {
+    ReadState state = permitted();
+    ReadState after;
+    bool changeAfterRead = false;
+    ReadState current() override {
+        const auto sample = state;
+        if (changeAfterRead) {
+            state = after;
+            changeAfterRead = false;
+        }
+        return sample;
+    }
+};
+
+struct Fixture {
+    Authority authority;
+    SettingsReadSession session{authority};
+    ReadRequest request;
+    Fixture() {
+        request.binding = authority.state.binding;
+        request.operation = Operation::ReadSettingsSafe;
+        request.delivery = Delivery::Live;
+        request.sequence = 1;
+        request.validEnvelope = true;
+    }
+    void check(Result expected, bool storage = false) {
+        SettingsSafe output;
+        memset(output.json,1,sizeof(output.json));
+        memset(output.revision,1,sizeof(output.revision));
+        output.length = 42;
+        const auto before = disk;
+        assert(session.read(request,output) == expected);
+        assert((disk.opens > before.opens) == storage);
+        if (!storage) assert(disk.lookups == before.lookups);
+        assert(disk.mutations == before.mutations && disk.publications == before.publications);
+        if (expected == Result::Allow) {
+            assert(!strcmp(output.json,R"({"name":"Lab","timezone":2})"));
+            assert(output.length == strlen(output.json));
+        } else {
+            assert(!output.length);
+            for (auto b : output.json) assert(!b);
+            for (auto b : output.revision) assert(!b);
+        }
+    }
+};
+
+void checkAdmission() {
+    Fixture f;
+    auto& s = f.authority.state;
+    f.check(Result::Expired);
+    s = ReadState{};
+    assert(f.session.open(100) == Result::Disabled);
+    for (auto field : {&ReadState::localOptIn,&ReadState::deviceTlsVerified,
+                       &ReadState::clientWssVerified,&ReadState::authenticatedPrivateSession}) {
+        s = permitted();
+        s.*field = false;
+        assert(f.session.open(100) == (s.localOptIn ? Result::Unauthorized : Result::Disabled));
+    }
+    for (auto field : {&ReadBinding::device,&ReadBinding::principal,
+                       &ReadBinding::connection,&ReadBinding::session}) {
+        s = permitted();
+        s.binding.*field = 0;
+        if (!s.binding.device) s.grant.device = 0;
+        if (!s.binding.principal) s.grant.principal = 0;
+        assert(f.session.open(100) == Result::Unauthorized);
+    }
+    for (auto field : {&ReadGrant::device,&ReadGrant::principal,&ReadGrant::revision}) {
+        s = permitted();
+        s.grant.*field = 0;
+        assert(f.session.open(100) == Result::Unauthorized);
+    }
+    for (auto role : {ReadRole::None,static_cast<ReadRole>(99)}) {
+        s = permitted();
+        s.grant.role = role;
+        assert(f.session.open(100) == Result::Unauthorized);
+    }
+    for (auto role : {ReadRole::Viewer,ReadRole::Operator,ReadRole::Admin}) {
+        s = permitted();
+        s.grant.role = role;
+        s.grant.settingsSafe = false;
+        assert(f.session.open(100) == Result::Unauthorized);
+        s.grant.settingsSafe = true;
+        Fixture allowed;
+        allowed.authority.state = s;
+        assert(allowed.session.open(100) == Result::Allow);
+        allowed.check(Result::Allow,true);
+    }
+    assert(f.session.open(0) == Result::InvalidRequest);
+    assert(f.session.open(60001) == Result::InvalidRequest);
+    f.check(Result::Expired);
+}
+
+void checkRequests() {
+    Fixture f;
+    assert(f.session.open(60000) == Result::Allow);
+    const auto good = f.request;
+    for (auto field : {&ReadBinding::device,&ReadBinding::principal,
+                       &ReadBinding::connection,&ReadBinding::session}) {
+        f.request = good;
+        ++(f.request.binding.*field);
+        f.check(Result::Unauthorized);
+    }
+    f.request = good;
+    f.request.operation = Operation::Rename;
+    f.check(Result::Unsupported);
+    f.request = good;
+    f.request.validEnvelope = false;
+    f.check(Result::InvalidRequest);
+    f.request = good;
+    for (auto delivery : {Delivery::Unknown,Delivery::Retained}) {
+        f.request.delivery = delivery;
+        f.check(Result::InvalidRequest);
+    }
+    f.request = good;
+    f.authority.state.nowMs += 10;
+    f.check(Result::Allow,true);
+    f.check(Result::Replay);
+    ++f.request.sequence;
+    {
+        LocalSettingsWriteGate::Lease writer(localSettingsGate);
+        assert(writer.acquired());
+        f.check(Result::Busy);
+        writer.finish(SettingsCommit::NotCommitted);
+    }
+    f.check(Result::Replay);
+    f.session.close();
+    f.check(Result::Expired);
+    assert(f.session.open(100) == Result::Replay);
+    --f.authority.state.binding.session;
+    assert(f.session.open(100) == Result::Replay);
+    f.authority.state.binding.session += 2;
+    assert(f.session.open(100) == Result::Allow);
+    f.check(Result::Unauthorized);
+    f.request.binding = f.authority.state.binding;
+    f.request.sequence = 1;
+    f.check(Result::Allow,true);
+}
+
+void checkRevocation(void (*change)(ReadState&),Result expected) {
+    for (bool during : {false,true}) {
+        Fixture f;
+        assert(f.session.open(100) == Result::Allow);
+        auto& a = f.authority;
+        a.after = a.state;
+        change(a.after);
+        if (during) a.changeAfterRead = true;
+        else a.state = a.after;
+        f.check(expected,during);
+        a.state = permitted();
+        ++f.request.sequence;
+        f.check(Result::Expired);
+        assert(f.session.open(100) == Result::Replay);
+    }
+}
+}
+
+int main() {
+    disk = Disk{};
+    disk.live.bytes = R"({"name":"Lab","timezone":2,"weblogin":"u","webpass":"dummy"})";
+    disk.stage.missing = disk.next.missing = disk.decision.missing = true;
+    assert(recoverLocalSettingsAtBoot(true));
+    checkAdmission();
+    checkRequests();
+    checkRevocation([](ReadState& s){ s.localOptIn = false; },Result::Disabled);
+    checkRevocation([](ReadState& s){ s.deviceTlsVerified = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.clientWssVerified = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.authenticatedPrivateSession = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.binding.connection; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.binding.session; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.binding.device; ++s.grant.device; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.binding.principal; ++s.grant.principal; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.grant.device; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.grant.principal; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.grant.revision; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.grant.role = ReadRole::Admin; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.grant.settingsSafe = false; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.nowMs += 100; },Result::Expired);
+    checkRevocation([](ReadState& s){ --s.nowMs; },Result::Expired);
+    std::puts("SettingsSafe session binding, ACL, expiry and in-flight revocation passed");
+}

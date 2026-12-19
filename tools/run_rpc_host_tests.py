@@ -16,12 +16,13 @@ CPP = (
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
-    'rpc_settings_snapshot',
+    'rpc_settings_snapshot', 'rpc_settings_session',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
+E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
-          'local_settings_recovery_backend', 'local_settings_littlefs', 'rpc_settings_snapshot'}
-BACKENDS = ('local_settings_backend', 'local_settings_recovery_backend', 'rpc_settings_snapshot')
+          'local_settings_littlefs', *E2_BACKENDS}
+BACKENDS = ('local_settings_backend', *E2_BACKENDS)
 
 
 def littlefs_objects(src, work, sanitize):
@@ -84,7 +85,7 @@ def main():
                                     ('recovery', [opt_in, recovery]))
                     elif name in BACKENDS:
                         extra = [opt_in, '-I' + str(source / 'settings_fakes'), '-I' + str(json_src)]
-                        if name in ('local_settings_recovery_backend', 'rpc_settings_snapshot'):
+                        if name in E2_BACKENDS:
                             extra.append(recovery)
                         variants = (('', extra),)
                     for variant, extra_flags in variants:

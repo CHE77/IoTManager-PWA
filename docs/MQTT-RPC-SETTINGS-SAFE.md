@@ -6,7 +6,7 @@ no network request, HTTP route or PWA control for this read.
 
 ## Preconditions
 
-Only the authenticated transport layer may eventually invoke readSettingsSafe.
+Only the authenticated transport layer may eventually invoke SettingsReadSession.
 It must supply local opt-in, verified private transport on both hops,
 the exact bound device, authenticated principal and session, a validated
 envelope, a document read grant, and trustworthy live delivery metadata.
@@ -14,7 +14,7 @@ Unknown delivery and retained requests are refused. No fields from an
 unverified request, proof advertisement or heartbeat grant these rights.
 An admin flag alone does not grant this document.
 
-The caller must select the bound SessionLease and a monotonic 64-bit clock.
+The session owns its SessionLease and requires a monotonic 64-bit clock.
 Only authenticated, correctly bound live requests reach sequence consumption.
 Permission, busy and storage failures after consumption still use that
 sequence. The legacy context freshness flags cannot substitute for a lease.
@@ -40,6 +40,35 @@ digest enter the output.
   is wiped on release. A future sender must use the explicit length and
   recheck that the authenticated session is still active before sending.
 
+## G2 — read session and revocation
+
+SettingsReadSession is the E2 entry point. The lower-level reader is private
+to the backend translation unit. Keep a single noncopyable owner per device
+for the entire boot, with serialized calls in the cooperative settings
+context. No production ReadAuthority or network route is installed.
+
+- ReadAuthority samples trusted local state. Require explicit local opt-in,
+  verified device TLS, verified client WSS and an authenticated private
+  session. Neither a configured CA nor a key proof establishes those facts.
+- Resolve nonzero handles locally using exact identifiers. Device includes
+  the broker profile, prefix and chip ID. Bind the verified principal,
+  connection and authentication generation. Use fresh generations after
+  reconnect and a strictly increasing session generation across principals
+  during this boot. Reject reuse after close. Never accept these handles
+  from JSON or reuse an authenticated context across boots.
+- Resolve the grant independently by device and principal. Viewer, operator
+  and admin each require the explicit settingsSafe grant. Change the grant
+  revision on every policy change. Close immediately on disconnect, opt-out,
+  logout or revocation even if the same rights are later restored.
+- The adapter must verify the envelope including operation, sequence and
+  route binding. Only live settingsSafe reads may consume the bound lease.
+  Check time, both hops, identity and grant again after successful storage
+  access. Expiry, clock rollback or lost authorization clears the output.
+  Send synchronously on the same verified channel or discard the result.
+- On both local targets PubSubClient 2.8 supplies topic, payload and length
+  to mqttCallback. No retain bit is available there. Delivery stays Unknown
+  on this path, so protected reads must stay disabled.
+
 ## Verification and next gate
 
 Run /usr/bin/python3 tools/run_rpc_host_tests.py --case rpc_settings_snapshot
@@ -47,6 +76,12 @@ with the same ArduinoJson 6.18.0 dependency as E2. Tests use the production
 reader and E2 writer over synthetic storage. They cover policy, expiry,
 replay, stale output, active writes, damaged storage, name escaping,
 bounds and independence from hidden settings.
+
+Run the same command with --case rpc_settings_session for G2. Synthetic
+authority samples exercise admission, cross-device and cross-principal
+denials, replay, ACL changes, and loss of authority during storage access.
+These tests exercise the decision and file read only. Actual authentication,
+local consent controls and broker enforcement remain unverified.
 
 Before exposing anything, verify a real transport with trusted delivery
 metadata, per-device and principal ACLs, local consent, session revocation

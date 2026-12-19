@@ -21,10 +21,73 @@ struct SettingsSafe {
     uint8_t revision[32] = {}; // SHA-256 of json[0..length), never the private file
 };
 
-// Use the cooperative settings execution context. Only Allow produces data.
-// sequence comes from a verified envelope, nowMs from a trusted monotonic clock.
-Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
-                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output);
+// Internal, nonzero handles issued by the trusted adapter. Never decode these
+// from MQTT fields. device identifies the exact profile, prefix and chip ID.
+struct ReadBinding {
+    uint64_t device = 0;
+    uint64_t principal = 0;
+    uint64_t connection = 0;
+    uint64_t session = 0; // strictly increasing local authentication generation
+
+    bool matches(const ReadBinding& other) const {
+        return device && principal && connection && session &&
+            device == other.device && principal == other.principal &&
+            connection == other.connection && session == other.session;
+    }
+};
+
+enum class ReadRole { None, Viewer, Operator, Admin };
+struct ReadGrant {
+    uint64_t device = 0;
+    uint64_t principal = 0;
+    uint64_t revision = 0;
+    ReadRole role = ReadRole::None;
+    bool settingsSafe = false;
+};
+
+struct ReadState {
+    ReadBinding binding;
+    ReadGrant grant;
+    uint64_t nowMs = 0;
+    bool localOptIn = false;
+    bool deviceTlsVerified = false;
+    bool clientWssVerified = false;
+    bool authenticatedPrivateSession = false;
+};
+
+struct ReadRequest {
+    ReadBinding binding;
+    Operation operation = Operation::Unknown;
+    Delivery delivery = Delivery::Unknown;
+    uint32_t sequence = 0;
+    bool validEnvelope = false;
+};
+
+// A single device-local owner samples current authorization before and after
+// storage access. No network implementation is enabled. Calls are serialized.
+struct ReadAuthority {
+    virtual ReadState current() = 0;
+protected:
+    ~ReadAuthority() = default;
+};
+
+class SettingsReadSession {
+public:
+    explicit SettingsReadSession(ReadAuthority& authority) : authority_(authority) {}
+    SettingsReadSession(const SettingsReadSession&) = delete;
+    SettingsReadSession& operator=(const SettingsReadSession&) = delete;
+    Result open(uint32_t durationMs);
+    void close();
+    Result read(const ReadRequest& request, SettingsSafe& output);
+
+private:
+    Result recheck(const ReadState& state);
+    ReadAuthority& authority_;
+    SessionLease lease_;
+    ReadBinding binding_;
+    uint64_t grantRevision_ = 0;
+    ReadRole role_ = ReadRole::None;
+};
 
 } // namespace iotm_rpc
 #endif
