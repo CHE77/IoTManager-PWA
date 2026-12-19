@@ -6,6 +6,7 @@ import {once} from 'node:events';
 import tls from 'node:tls';
 import mqtt from 'mqtt';
 import {attachSettingsTransport} from '../src/lib/mqttSettingsTransport.js';
+import {createSettingsPanel} from '../src/lib/settingsPanel.js';
 
 const [tcp, ws] = process.argv.slice(2).map(Number);
 for (const port of [tcp, ws]) assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
@@ -38,7 +39,8 @@ async function identity(epoch) {
     name: 'HKDF', hash: 'SHA-256', salt: range(32 + epoch),
     info: new TextEncoder().encode('IoTM RPC v1 session ' + direction + ' AES-256-GCM')
   }, master, {name: 'AES-GCM', length: 256}, false, [usage]);
-  return Object.freeze({root, principal: 'reader_1', context: Uint8Array.of(0,0,0,0,0,0,0,epoch),
+  return Object.freeze({root, scope: Object.freeze({epoch}), expiresAt: performance.now()+60000,
+    principal: 'reader_1', context: Uint8Array.of(0,0,0,0,0,0,0,epoch),
     sendKey: await derive('c2d', 'encrypt'), receiveKey: await derive('d2c', 'decrypt')});
 }
 
@@ -53,6 +55,8 @@ async function round(epoch) {
   socket.pipe(device.stdin);
   device.stdout.pipe(socket);
   let transport, client;
+  let view;
+  const panel = createSettingsPanel(value => { view = value; });
   try {
     assert.equal((await ready)[0].toString().trim(), 'READY');
     const reader = await connect('reader');
@@ -64,23 +68,32 @@ async function round(epoch) {
       sizes.push(bytes.length);
     });
     transport = attachSettingsTransport(client, reader.ack, () => session);
-    assert.ok(transport && await transport.ready);
-    for (const sequence of [1, 2]) {
-      const result = await transport.read(sequence);
-      assert.equal(result?.name, '"'.repeat(96));
-      assert.equal(result.timezone, -12);
-      assert.equal(result.length, 218);
+    assert.ok(transport);
+    panel.select(session.scope, root, null, transport);
+    assert.ok(await transport.ready);
+    assert.equal(view.status, 'ready');
+    for (let i = 0; i < 2; i++) {
+      const reading = panel.read();
+      assert.deepEqual(view, {status: 'loading'});
+      await reading;
+      assert.equal(view.status, 'loaded');
+      assert.equal(view.name, '"'.repeat(96));
+      assert.equal(view.timezone, -12);
+      assert.equal(view.length, 218);
+      assert.match(view.revision, /^[a-f0-9]{64}$/);
     }
     assert.deepEqual(sizes, [276, 276]);
     assert.equal((await done)[0], 0);
-    const pending = transport.read(3);
+    const pending = panel.read();
     const disconnected = once(client, 'close');
     client.end(true);
     await disconnected;
-    assert.equal(await pending, null);
+    await pending;
+    assert.deepEqual(view, {status: 'closed'});
     assert.equal(await transport.read(4), null);
     assert.equal(client.listenerCount('message'), 1); // only the test counter
   } finally {
+    panel.destroy();
     transport?.close();
     if (client && !client.disconnecting) client.end(true);
     if (device.exitCode === null) device.kill();

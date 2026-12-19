@@ -4,6 +4,7 @@
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
+ import SettingsSafe from './SettingsSafe.svelte';
  import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicDeviceName,classicInfoSource,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
@@ -117,7 +118,7 @@
  onDestroy(disconnect);
 </script>
 <svelte:document on:visibilitychange={resume}/>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.4</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.5</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -168,6 +169,9 @@
 </dl>
 <p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Название из прошивки имеет приоритет над локальным псевдонимом. Новая публикация /info не является криптографическим подтверждением записи или полномочий. Удалённая запись пока отключена.</p>
 </Panel>
+<SettingsSafe scope={activeScope} root={activeOpts?.root}
+ state={broker==='online'?entry.data.state:'broker_lost'}
+ disabled={entry.info?.capabilities.includes('rpc-disabled') ?? false}/>
 {/if}
 {#if data.layout.length}
 <Panel title="Управление MQTT">{#if !discovery&&!entry?.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}

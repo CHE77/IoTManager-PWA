@@ -19,6 +19,9 @@ export function attachSettingsTransport(client, connack, currentSession, timeout
   let pending = null;
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
+  let notifyClosed;
+  const ended = new Promise(resolve => { notifyClosed = resolve; });
+  const {root, scope, expiresAt} = session;
   const subscribeTimer = setTimeout(close, timeoutMs);
   const events = ['close', 'offline', 'reconnect', 'error'];
 
@@ -32,6 +35,7 @@ export function attachSettingsTransport(client, connack, currentSession, timeout
   function close() {
     if (closed) return;
     closed = true;
+    notifyClosed();
     session = null;
     currentSession = null;
     channel.close();
@@ -91,5 +95,5 @@ export function attachSettingsTransport(client, connack, currentSession, timeout
       resolveReady(true);
     });
   } catch { close(); }
-  return Object.freeze({ready, read, close});
+  return Object.freeze({ready, read, close, ended, root, scope, expiresAt});
 }

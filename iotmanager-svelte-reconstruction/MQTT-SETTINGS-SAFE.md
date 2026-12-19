@@ -86,3 +86,30 @@ as the argument. The runner provisions disposable local certificates and
 launches scripts/test-settings-mqtt.mjs in Node. The test performs 42 reads
 over 21 connections and verifies observer isolation. It exercises the module
 outside the production UI. No browser or real-device enrollment is involved.
+
+## G7 read-only controller settings
+
+Classic shows SettingsSafe below controller information. With no dedicated
+authorized transport, the panel only explains availability. Firmware
+rpc-disabled, a stale heartbeat or an offline controller prevents reads.
+Classic itself never subscribes to an RPC route or opens another connection.
+
+The owner of an authenticated session must supply an opaque scope object
+unique to the profile connection, the exact device root and an expiresAt
+deadline in performance.now() milliseconds within the current 60-second
+lease. Only give the panel a fresh, dedicated G6 transport. It owns the
+read sequence and closes the transport on disposal or selection changes.
+The authority must call close immediately on revocation. The ended promise
+also clears idle snapshots. Each explicit read discards the previous result.
+The panel only renders the public projection in memory. Never persist it
+to saved profiles, offline previews, traces or the service worker cache.
+
+Run npm run dev and open /lab/settings.html on the local Vite server for
+the synthetic Svelte demo. The lab supplies in-memory G4 frames and simulated
+authority. It makes no MQTT connection and is outside the production entry
+graph. Switch controllers during a delayed read, retry a timeout and check
+expiry. Use Новая сессия after the test lease expires.
+
+Run node --test tests/settings-panel.test.js for selection and lifecycle
+tests. The G6 broker runner also feeds real G6 results through the panel
+state module in Node. Browser rendering and broker tests remain separate.
