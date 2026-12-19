@@ -6,7 +6,9 @@ import tls from 'node:tls';
 import {attachSettingsTransport} from '../src/lib/mqttSettingsTransport.js';
 import {createSettingsPanel} from '../src/lib/settingsPanel.js';
 
-import {tcp, root, replyTopic, host, credentials, connect, identity} from './settings-lab-common.mjs';
+import {root, replyTopic} from '../lab/settingsRoutes.js';
+import {identity} from '../lab/settingsFixture.js';
+import {tcp, host, credentials, connect} from './settings-lab-common.mjs';
 
 async function round(epoch) {
   const socket = tls.connect({host, port: tcp, ...credentials('device')});

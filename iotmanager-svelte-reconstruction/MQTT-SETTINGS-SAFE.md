@@ -121,7 +121,7 @@ Run node --test tests/settings-panel.test.js for selection and lifecycle
 tests. The G6 broker runner also feeds real G6 results through the panel
 state module in Node.
 
-## G10 interactive MQTT lab
+## G10/G11 interactive MQTT lab
 
 From the matching firmware checkout, supply the absolute path to this
 client directory. Use the installed development dependencies.
@@ -138,12 +138,25 @@ decision. The 60 seconds include time spent deciding. Closing the last
 owner tab ends its grant. Stop the temporary lab with Ctrl+C.
 
 This mode serves an in-memory Vite build on two separate loopback HTTP
-origins. The browser uses the real SettingsSafe panel and receives only
-the verified projection. Node runs the G6 MQTT.js WSS transport against
-the temporary broker and the C++ host fixture. Owner decisions reach G9
-on a separate pipe. Local roles are synthetic. Use a trusted workstation.
-Nothing is installed in the browser or added to the production PWA.
+origins. The reader tab uses Web Crypto, the G5 channel, G4 projection
+checks and the real SettingsSafe panel. Node owns the MQTT.js connection
+and temporary TLS credentials. It relays binary records on two fixed
+topics. Owner decisions reach G9 on a separate local pipe.
+
+POST /reserve/{epoch} returns a four-byte big-endian counter shared by
+all reader tabs. Only one reservation or read can be outstanding. A
+reservation expires after three seconds and the counter is never reused
+in that session. POST /read/{epoch} carries a 26-byte encrypted request
+and returns a 59–281 byte encrypted response as application/octet-stream.
+The browser accepts a snapshot only after verification. Reloading the
+reader or closing a tab must never reset the connection counter.
+
+Use a trusted workstation. Both endpoints use public interoperability
+fixtures. The lab has no private session establishment. Anyone who knows
+the test vectors can reproduce them. No production PWA route is added.
 
 Use --check-live instead of --interactive for automated HTTP and broker
-checks including a full minute of idle time. Omit both flags to run the
-original G6 reconnect suite.
+checks including two independent readers and a full minute of idle time.
+The check runs the browser module in Node. In Chrome, try reloading and
+opening a second reader before revocation. Both views should clear.
+Omit both flags to run the original G6 reconnect suite.

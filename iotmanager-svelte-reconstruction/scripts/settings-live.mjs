@@ -1,4 +1,4 @@
-// Local synthetic G10 lab. Invoked by tools/run_rpc_mqtt_lab.py only.
+// Local synthetic G11 lab. Invoked by tools/run_rpc_mqtt_lab.py only.
 // The owner pipe, MQTT client and browser origins are deliberately separate.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -8,8 +8,8 @@ import {fileURLToPath} from 'node:url';
 import tls from 'node:tls';
 import {build} from 'vite';
 import {svelte} from '@sveltejs/vite-plugin-svelte';
-import {attachSettingsTransport} from '../src/lib/mqttSettingsTransport.js';
-import {tcp, host, credentials, connect, identity} from './settings-lab-common.mjs';
+import {createRelay} from './settings-relay.mjs';
+import {tcp, host, credentials, connect} from './settings-lab-common.mjs';
 
 const project = fileURLToPath(new URL('../',import.meta.url));
 const [{output}] = await build({
@@ -36,7 +36,7 @@ function finish(run, reason) {
   if (!run || run !== active) return;
   active = null;
   clearTimeout(run.timer);
-  run.transport?.close();
+  run.relay?.close();
   run.socket.destroy();
   if (run.device?.exitCode === null) run.device.kill();
   announce(reason);
@@ -46,18 +46,11 @@ function timeout(run, delay) {
   run.timer = setTimeout(() => finish(run,'failed'), delay);
 }
 async function enable(run) {
-  const {client, ack} = await connect('reader');
+  const {client} = await connect('reader');
   try {
-    const session = await identity(run.epoch);
     if (active !== run || stage !== 'approving') return client.end(true);
-    const current = () => active === run && performance.now() < run.deadline ? session : null;
-    const transport = attachSettingsTransport(client, ack, current);
-    if (!transport) throw Error('No transport');
-    run.transport = transport;
-    transport.ended.then(() => {
-      if (active === run && stage === 'active') finish(run,'closed');
-    });
-    if (!await transport.ready && stage !== 'closing') throw Error('No subscription');
+    run.relay = createRelay(client, () => readable(run), () => finish(run,'closed'));
+    if (!await run.relay.ready && stage !== 'closing') throw Error('No subscription');
     if (active === run && stage === 'approving') announce('active');
   } catch {
     client.end(true);
@@ -83,7 +76,7 @@ function deviceEvent(run, line) {
   }
 }
 async function start() {
-  const run = {epoch: ++epoch, sequence: 0, socket: tls.connect({host,port:tcp,...credentials('device')})};
+  const run = {epoch: ++epoch, socket: tls.connect({host,port:tcp,...credentials('device')})};
   active = run;
   announce('starting');
   timeout(run,8000);
@@ -108,7 +101,7 @@ function closeOwner() {
   if (!active || stage === 'closing') return;
   if (stage === 'starting') return finish(active,'closed');
   announce('closing');
-  active.transport?.close();
+  active.relay?.close();
   active.expected = 'CLOSED';
   timeout(active,3000);
   active.device.stdio[3].write('L');
@@ -127,26 +120,21 @@ function decide(action) {
   } else if ((stage === 'pending' && action === 'deny') ||
              (['active','approving'].includes(stage) && action === 'revoke')) {
     announce('closing'); // invalidate browser reads before awaiting device acknowledgement
-    run.transport?.close();
+    run.relay?.close();
     run.expected = action === 'deny' ? 'DENIED' : 'REVOKED';
     timeout(run,3000);
     run.device.stdio[3].write(action === 'deny' ? 'D' : 'R');
   } else return false;
   return true;
 }
-async function read() {
-  const run = active;
-  if (stage !== 'active' || !run || run.busy || performance.now() >= run.deadline) return null;
-  run.busy = true;
-  try {
-    // Sequence belongs to the dedicated broker connection, across page reloads.
-    const value = await run.transport.read(++run.sequence);
-    if (!value || active !== run || stage !== 'active' || performance.now() >= run.deadline) return null;
-    const {name, timezone, revision, length} = value;
-    return {name, timezone, revision, length};
-  } finally {
-    run.busy = false;
-  }
+function readable(run) {
+  return run && active === run && stage === 'active' && performance.now() < run.deadline;
+}
+async function exchange(req,run) {
+  const parts = [];
+  for await (const part of req) parts.push(part);
+  if (!readable(run) || !req.complete) return null;
+  return run.relay.exchange(Buffer.concat(parts));
 }
 
 const servers = [];
@@ -185,14 +173,21 @@ async function listen(role, readerUrl = '') {
       return send(404);
     }
     if (req.method !== 'POST' || req.headers.origin !== origin ||
-        req.headers['x-lab'] !== 'settings' || req.headers['transfer-encoding'] ||
-        Number(req.headers['content-length'] || 0) !== 0) return send(403);
-    const match = /^\/(start|approve|deny|revoke|read)\/(\d+)$/.exec(req.url);
-    if (!match || (role === 'reader') !== (match[1] === 'read')) return send(403);
+        req.headers['x-lab'] !== 'settings' || req.headers['transfer-encoding']) return send(403);
+    const match = /^\/(start|approve|deny|revoke|reserve|read)\/(\d+)$/.exec(req.url);
+    if (!match || (role === 'reader') !== ['reserve','read'].includes(match[1])) return send(403);
     if (match[2] !== String(epoch) || !pages.owner.size) return send(409);
-    if (role === 'owner') return send(decide(match[1]) ? 204 : 409);
-    const value = await read().catch(() => null);
-    return value ? send(200,JSON.stringify(value),'application/json') : send(409);
+    const action = match[1];
+    if (action !== 'read' && Number(req.headers['content-length'] || 0)) return send(400);
+    if (role === 'owner') return send(decide(action) ? 204 : 409);
+    const run = active;
+    if (!readable(run)) return send(409);
+    if (action === 'read' && (req.headers['content-type'] !== 'application/octet-stream' ||
+        req.headers['content-length'] !== '26')) return send(400);
+    const value = action === 'reserve' ? run.relay.reserve() : await exchange(req,run).catch(() => null);
+    if (!value || !readable(run)) return send(409);
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':value.length});
+    res.end(value);
   });
   servers.push(server);
   server.listen(0,host);

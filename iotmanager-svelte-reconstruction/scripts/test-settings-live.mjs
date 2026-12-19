@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
+import {createLabReader} from '../lab/settingsReader.js';
 
 async function events(origin) {
   const response = await fetch(origin+'/events',{signal:AbortSignal.timeout(80000)});
@@ -32,7 +33,17 @@ export async function check(owner,reader) {
       method:'POST',headers:{Origin:from,'X-Lab':'settings'},signal:AbortSignal.timeout(7000)
     });
     assert.equal(response.status,status,action+' '+epoch);
-    if (status === 200) return response.json();
+  }
+  const records = [];
+  async function send(path,options) {
+    const response = await fetch(reader+path,{
+      ...options,headers:{...options.headers,Origin:reader}
+    });
+    const bytes = new Uint8Array(await response.clone().arrayBuffer());
+    records.push([path, options.body?.length ?? 0, response.status,
+      response.headers.get('content-type'), bytes.length,
+      bytes.length >= 4 ? new DataView(bytes.buffer).getUint32(0,false) : 0]);
+    return response;
   }
   async function both(stage) {
     const a = await control.expect(stage);
@@ -47,6 +58,7 @@ export async function check(owner,reader) {
     assert.equal(pending.epoch,epoch);
     assert.ok(pending.remaining > 0 && pending.remaining <= 60000);
     await post(reader,'read',epoch,409);
+    await post(reader,'reserve',epoch,409);
   }
   async function approve(epoch) {
     await post(owner,'approve',epoch,204);
@@ -69,15 +81,32 @@ export async function check(owner,reader) {
     await approve(2);
     await post(owner,'read',2,403);
     await post(reader,'read',1,409);
-    const first = await post(reader,'read',2,200);
+    await post(owner,'reserve',2,403);
+    await post(reader,'read',2,400);
+    const openReader = () => createLabReader(Object.freeze({epoch:2}),performance.now()+60000,send);
+    const firstTab = openReader();
+    assert.ok(await firstTab.ready);
+    const first = await firstTab.read();
     assert.equal(first.name,'Теплица');
     assert.equal(first.timezone,2);
     assert.match(first.revision,/^[a-f0-9]{64}$/);
     assert.deepEqual(Object.keys(first).sort(),['length','name','revision','timezone']);
-    assert.deepEqual(await post(reader,'read',2,200),first);
+    // Independent browser instances use the same connection-wide sequence.
+    const otherTab = openReader();
+    assert.ok(await otherTab.ready);
+    assert.deepEqual(await otherTab.read(),first);
+    firstTab.close();
+    assert.equal(await firstTab.read(),null);
+    const binary = 'application/octet-stream';
+    assert.deepEqual(records,[
+      ['/reserve/2',0,200,binary,4,1], ['/read/2',26,200,binary,96,1],
+      ['/reserve/2',0,200,binary,4,2], ['/read/2',26,200,binary,96,2]
+    ]);
     await post(owner,'revoke',2,204);
     await both('closing');
     await both('revoked');
+    assert.equal(await otherTab.read(),null);
+    otherTab.close();
     await post(reader,'read',2,409);
     await start(3);
     await approve(3);
@@ -92,7 +121,7 @@ export async function check(owner,reader) {
     await display.expect('closing');
     await display.expect('closed');
     await post(reader,'read',4,409);
-    console.log('G10 passed: distinct origins, consent, denial, two broker reads, stale action, revoke, idle expiry and owner disconnect');
+    console.log('G11 passed: isolated origins, consent, denial, two binary broker reads, stale action, revoke, idle expiry and owner disconnect');
   } finally {
     control.close();
     display.close();

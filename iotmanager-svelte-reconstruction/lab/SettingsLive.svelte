@@ -1,10 +1,11 @@
 <script>
  import {onMount} from 'svelte';
+ import {root} from './settingsRoutes.js';
+ import {createLabReader} from './settingsReader.js';
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
 
  export let readerUrl;
  const owner = Boolean(readerUrl);
- const root = '/Lab/ESP8266';
  const stages = {
   idle: 'Сессия не начата', starting: 'Подключаем контроллер…',
   pending: 'Ожидаем решения владельца', approving: 'Подключаем клиента…',
@@ -22,9 +23,9 @@
  let error = false;
  $: timed = ['pending','approving','active'].includes(stage);
 
- async function request(action, id, signal) {
+ async function request(action, id) {
   return fetch('/'+action+'/'+id, {method:'POST', headers:{'X-Lab':'settings'},
-    cache:'no-store', credentials:'omit', signal});
+    cache:'no-store', credentials:'omit'});
  }
  async function decide(action) {
   busy = true;
@@ -32,20 +33,6 @@
    error = !(await request(action,epoch)).ok;
   } catch { error = true; }
   finally { busy = false; }
- }
-
- // The G6 MQTT transport runs in the local Node lab with its disposable
- // certificates. Only the verified public snapshot reaches this page.
- function reader(scope,expiresAt) {
-  const controller = new AbortController();
-  let end;
-  const ended = new Promise(resolve => { end = resolve; });
-  return {scope, root, expiresAt, ended, ready:Promise.resolve(true),
-   async read() {
-    const reply = await request('read',scope.epoch,controller.signal);
-    return reply.ok ? reply.json() : null;
-   },
-   close() { controller.abort(); end(); }};
  }
 
  function update(next) {
@@ -57,7 +44,7 @@
   deadline = performance.now() + next.remaining;
   seconds = Math.ceil(next.remaining/1000);
   scope = Object.freeze({epoch});
-  if (!owner && stage === 'active' && next.remaining > 0) transport = reader(scope,deadline);
+  if (!owner && stage === 'active' && next.remaining > 0) transport = createLabReader(scope,deadline);
  }
  onMount(() => {
   const events = new EventSource('/events');
@@ -100,7 +87,9 @@
     {/if}
    </div>
    {#if error}<p role="alert">Действие не выполнено. Проверьте состояние сессии.</p>{/if}
-  {:else if stage !== 'active'}
+  {:else if stage === 'active'}
+   <p>Браузер проверяет и расшифровывает ответ через Web Crypto.</p>
+  {:else}
    <p>Доступ открывает владелец в отдельной вкладке.</p>
   {/if}
  </section>
