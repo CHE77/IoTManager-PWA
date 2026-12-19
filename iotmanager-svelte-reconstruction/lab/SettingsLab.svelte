@@ -1,6 +1,7 @@
 <script>
  import {onDestroy} from 'svelte';
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
+ import NameDraft from './NameDraft.svelte';
  import {createSettingsSafeReader} from '../src/lib/mqttSettingsSafe.js';
 
  // Dev page only. Exercise the real G4 projection with synthetic authority
@@ -108,7 +109,9 @@
    {/if}
   </section>
  {/if}
- <SettingsSafe {scope} {root} {state} {transport} disabled={scenario === 'disabled'}/>
+ <SettingsSafe {scope} {root} {state} {transport} disabled={scenario === 'disabled'} let:snapshot>
+  <NameDraft {snapshot}/>
+ </SettingsSafe>
 </main>
 
 <style>

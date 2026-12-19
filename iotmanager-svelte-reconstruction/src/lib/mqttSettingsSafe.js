@@ -1,3 +1,5 @@
+import {inspectDeviceName} from './settingsName.js';
+
 // G4 inner messages. A trusted channel must authenticate both the exact topic
 // and the bytes. Never pass these plaintext messages to mqtt.publish().
 const headerSize = 38;
@@ -5,18 +7,11 @@ const maxJsonBytes = 223;
 const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const encoder = new TextEncoder();
 
-function validName(name) {
-  return typeof name === 'string' && name.length > 0 &&
-    !name.startsWith(' ') && !name.endsWith(' ') &&
-    !/[\u0000-\u001f\u007f-\u009f\ud800-\udfff\u202a-\u202e\u2066-\u2069]/u.test(name) &&
-    encoder.encode(name).length <= 96;
-}
-
 async function projection(bytes) {
   const json = bytes.subarray(headerSize);
   const text = decoder.decode(json);
   const data = JSON.parse(text);
-  if (!validName(data?.name)) return null;
+  if (inspectDeviceName(data?.name).issue) return null;
   const safe = {name: data.name};
   if (Object.hasOwn(data, 'timezone')) {
     if (!Number.isInteger(data.timezone) || data.timezone < -12 || data.timezone > 14) return null;

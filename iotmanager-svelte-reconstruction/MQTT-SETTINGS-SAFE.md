@@ -160,3 +160,16 @@ checks including two independent readers and a full minute of idle time.
 The check runs the browser module in Node. In Chrome, try reloading and
 opening a second reader before revocation. Both views should clear.
 Omit both flags to run the original G6 reconnect suite.
+
+## H1 name preview
+
+The live and in-memory lab pages show a local draft after a verified
+snapshot arrives. Both the G4 reader and the draft use the same UTF-8
+validation rules as RpcNameValidation.h. Count up to 96 bytes, preserve
+internal spaces and reject leading or trailing ASCII spaces, control and
+directional formatting characters and unpaired surrogates.
+
+The preview holds the old and new name and the public snapshot revision
+only in memory. Refresh, disconnect, expiry and revocation dispose of the
+entire draft. The public revision cannot authorize a future write. No
+rename command, persistence, admin rights or Classic editor is enabled.

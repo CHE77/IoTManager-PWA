@@ -3,6 +3,7 @@
  import {root} from './settingsRoutes.js';
  import {createLabReader} from './settingsReader.js';
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
+ import NameDraft from './NameDraft.svelte';
 
  export let readerUrl;
  const owner = Boolean(readerUrl);
@@ -96,7 +97,9 @@
  {#if owner}
   <a href={readerUrl} target="_blank" rel="noopener noreferrer">Открыть страницу чтения ↗</a>
  {:else}
-  <SettingsSafe {scope} {root} {transport} state={stage === 'offline' ? 'offline' : 'observed'}/>
+  <SettingsSafe {scope} {root} {transport} state={stage === 'offline' ? 'offline' : 'observed'} let:snapshot>
+   <NameDraft {snapshot}/>
+  </SettingsSafe>
  {/if}
  <footer>Данные тестовые. Запросы идут через локальный брокер и код прошивки на компьютере. Физические устройства не подключены.</footer>
 </main>

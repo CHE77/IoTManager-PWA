@@ -67,6 +67,11 @@
   {/if}
  </div>
 </section>
+{#if view.status === 'loaded' && $$slots.default}
+ {#key view}
+  <slot snapshot={view}/>
+ {/key}
+{/if}
 
 <style>
  .settings-safe{padding:14px 16px;color:#263b47;overflow-wrap:anywhere}
