@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classicOptions,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicDeviceName,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,finishClassicProbe,classicControlAllowed,classicAvailability,classicBrokerLost} from '../src/lib/mqttClassic.js';
+import {classicOptions,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicDeviceName,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,finishClassicProbe,classicControlAllowed,classicAvailability,classicBrokerLost,classicInfoSource} from '../src/lib/mqttClassic.js';
 const opts=classicOptions('ws://127.0.0.1:9002/mqtt','/IoTmanager','ESP1');
 const discovery=classicDiscoveryOptions(opts.endpoint,opts.prefix);
 const root=opts.root, info={id:'ESP1',name:'МК тест',platform:'ESP32',build:'esp32_4mb',firmware:500,protocol:1,capabilities:['info','heartbeat']};
@@ -31,4 +31,39 @@ test('build metadata is optional and constrained',()=>{
 test('metadata name update preserves heartbeat and widget values',()=>{
  let f=add(live(),'heartbeat',hb,100);f=add(f,'info',info,110,true);f=add(f,'info',{...info,name:'Новое имя'},120);
  const e=f.get('ESP1');assert.equal(classicDeviceName(e,'alias','ESP1'),'Новое имя');assert.equal(e.heartbeatAt,100);assert.equal(e.data.values.vbtn34,'0');assert.equal(e.lastSeen,100);
+});
+
+test('management metadata never grants write capabilities',()=>{
+ const p=pkt('info',{...info,capabilities:['info','heartbeat','rpc-disabled','rename','admin']},true);
+ assert.deepEqual(p.packet.value.capabilities,['info','heartbeat','rpc-disabled']);
+ const f=reduceClassicFleet(emptyClassicFleet(),p,100);
+ assert.equal(classicControlAllowed(opts,f.get('ESP1').data),false);
+});
+
+
+test('key proof advertisement is metadata only, never write authority',()=>{
+ const f=add(emptyClassicFleet(),'info',{...info,capabilities:['info','rpc-disabled','rpc-key-proof','rename']},100,true);
+ const e=f.get('ESP1');assert.deepEqual(e.info.capabilities,['info','rpc-disabled','rpc-key-proof']);
+ assert.equal(classicControlAllowed(opts,e.data),false);assert.equal(e.lastSeen,null);
+});
+test('name update distinguishes retained and live publications without granting authority',()=>{
+ let f=add(emptyClassicFleet(),'info',info,100,true);
+ assert.equal(classicInfoSource(f.get('ESP1'),true),'Retained · сохранено брокером');
+ f=add(f,'info',{...info,name:'Новое имя'},200);
+ const e=f.get('ESP1');assert.equal(e.infoAt,200);assert.equal(e.infoSource,'live');
+ assert.equal(e.info.name,'Новое имя');assert.equal(e.info.id,'ESP1');assert.equal(e.lastSeen,null);
+ assert.equal(classicControlAllowed(opts,e.data),false);
+ assert.equal(add(f,'info',info,300,true),f);
+});
+test('broker loss marks cached info as previous rather than live',()=>{
+ const f=classicBrokerLost(add(emptyClassicFleet(),'info',info,100));
+ const e=f.get('ESP1');assert.equal(e.info.name,info.name);assert.equal(e.infoSource,'previous');
+ assert.equal(classicInfoSource(e,false),'Из предыдущего подключения');
+ assert.equal(classicInfoSource(e,true),'Из предыдущего подключения');
+});
+test('live info state is independent across controllers',()=>{
+ let f=add(emptyClassicFleet(),'info',info,100);
+ f=add(f,'info',{...info,id:'ESP2'},200,true,'ESP2');
+ assert.equal(f.get('ESP1').infoSource,'live');assert.equal(f.get('ESP2').infoSource,'retained');
+ assert.equal(classicInfoSource(null,true),'Нет сведений');
 });

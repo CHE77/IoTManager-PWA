@@ -15,7 +15,7 @@ export function classicPacket(opts,topic,payload,retained=false){
  if(tail==='state')return typeof data.status==='string'?{kind:'state',value:data.status,retained}:null;
  if(tail==='info'){
   if(payload.length>1024||data.id!==opts.root.split('/').pop()||typeof data.name!=='string'||new TextEncoder().encode(data.name).length>96||!data.name||data.protocol!==1||!Array.isArray(data.capabilities)||data.capabilities.length>16||!data.capabilities.includes('info'))return null;
-  const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat'].includes(x))};
+  const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat','rpc-disabled','rpc-key-proof'].includes(x))};
   for(const k of ['platform','build'])if(typeof data[k]==='string'&&data[k].length<=80)value[k]=data[k];
   if(Number.isSafeInteger(data.firmware)&&data.firmware>=0)value.firmware=data.firmware;
   if(typeof data.extendedVersion==='string'&&data.extendedVersion.length<=48&&/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(data.extendedVersion))value.extendedVersion=data.extendedVersion;
@@ -159,7 +159,9 @@ export function reduceClassicFleet(fleet,event,now=Date.now()){
  if(!segment(device)||!packet||(!fleet.has(device)&&fleet.size>=100))return fleet;
  const old=fleet.get(device)||{data:emptyClassic(),lastSeen:null};
  if(packet.kind==='info'){
-  const next=new Map(fleet);next.set(device,{...old,info:packet.value});return next;
+  // A cached retained packet is not fresh evidence of a local rename.
+  if(packet.retained&&old.infoSource==='live')return fleet;
+  const next=new Map(fleet);next.set(device,{...old,info:packet.value,infoAt:now,infoSource:packet.retained?'retained':'live'});return next;
  }
  if(packet.kind==='heartbeat'){
   const h=packet.value,prior=old.heartbeat;
@@ -212,8 +214,13 @@ export function tickClassicHeartbeat(fleet,now=Date.now()){
 export function classicNeedsProbe(fleet){return !fleet.size||[...fleet.values()].some(e=>!e.heartbeat||e.needsSync);}
 export function beginClassicProbe(fleet){return new Map([...fleet].map(([id,e])=>[id,{...e,needsSync:false}]));}
 export function classicDeviceName(entry,alias,id){return entry?.info?.name||alias||id||'—';}
+export function classicInfoSource(entry,brokerOnline){
+ if(!entry?.info)return 'Нет сведений';
+ if(!brokerOnline||entry.infoSource==='previous')return 'Из предыдущего подключения';
+ return entry.infoSource==='live'?'Новая публикация в текущем подключении':'Retained · сохранено брокером';
+}
 export function classicBrokerLost(fleet){
- return new Map([...fleet].map(([id,entry])=>[id,{...entry,data:{...entry.data,state:'broker_lost',values:Object.create(null)}}]));
+ return new Map([...fleet].map(([id,entry])=>[id,{...entry,infoSource:entry.info?'previous':undefined,data:{...entry.data,state:'broker_lost',values:Object.create(null)}}]));
 }
 export function classicAvailability(entry,brokerOnline){
  if(!brokerOnline)return 'Брокер недоступен';

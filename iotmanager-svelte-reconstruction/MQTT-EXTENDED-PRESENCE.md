@@ -9,3 +9,9 @@ Firmware branch feature/mqtt-extended, commit 9d8b56a5f5be185d31ddca75034f2d04e1
 
 ## 0.15.2-alpha.1 — device details
 The selected device panel displays allowlisted metadata (`extendedVersion`, `gitRevision`, platform, firmware, build, capabilities) and the last heartbeat's heap/uptime. Retained metadata is informational, not proof of availability. Local aliases remain editable only when firmware name is unavailable. Firmware 0.15.2-alpha.1 publishes changed active names on the next heartbeat cycle without requiring HELLO. Remote name writes are deliberately not enabled until authenticated management and durable storage are implemented. No ACL changes are required for this read-only client.
+
+## 0.15.2-beta.1-pre.1
+The device panel displays the explicit disabled management capability. No extra subscriptions, key handling, remote rename, or new broker permissions. The retained capability is informational and never grants access.
+
+## 0.15.2-beta.1-client.2
+Compatible with firmware pre.9. The device panel distinguishes retained metadata, a new publication on the current MQTT connection, and metadata from a previous connection. A retained packet cannot overwrite a live info packet in the same connection. `rpc-key-proof` is recognized as an advertisement, not as proof or administrative authorization. No new MQTT publication, configuration write, key storage or access policy is introduced. For a rename synchronization check, keep the client connected and save a different name in the local firmware UI. Check the same ID, new name and new `/info` receipt time; firmware serial commit and reboot persistence are separate evidence.

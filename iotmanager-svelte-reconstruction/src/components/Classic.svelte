@@ -4,7 +4,7 @@
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
- import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicDeviceName,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
+ import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicDeviceName,classicInfoSource,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
  let client=null,epoch=0,broker='offline',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
@@ -107,7 +107,7 @@
  function selectDevice(next){if(pending||next===selected)return;controlNotice='';selected=next;}
  onDestroy(disconnect);
 </script>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-alpha.1</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.2</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -140,6 +140,8 @@
 <Panel title="Сведения о контроллере">
 <dl class="device-info">
  <dt>Название устройства</dt><dd>{classicDeviceName(entry,profileMatches&&aliases.get(currentDevice),currentDevice)}</dd>
+ <dt>Источник названия /info</dt><dd>{classicInfoSource(entry,broker==='online')}</dd>
+ <dt>Получено /info</dt><dd>{entry.infoAt!=null?new Date(entry.infoAt).toLocaleString():'—'}</dd>
  <dt>ID</dt><dd>{currentDevice}</dd>
  <dt>Состояние</dt><dd>{availability}</dd>
  <dt>Платформа</dt><dd>{entry.info?.platform||'—'}</dd>
@@ -148,11 +150,13 @@
  <dt>MQTT Extended</dt><dd>{entry.info?.extendedVersion||'—'}</dd>
  <dt>Git-ревизия</dt><dd>{entry.info?.gitRevision||'—'}</dd>
  <dt>Возможности</dt><dd>{entry.info?.capabilities.join(', ')||'Classic'}</dd>
+ <dt>Проверка ключа</dt><dd>{entry.info?.capabilities.includes('rpc-key-proof')?'Заявлена прошивкой · в PWA не проверена':'Не заявлена'}</dd>
+ <dt>Удалённое администрирование</dt><dd>{entry.info?.capabilities.includes('rpc-disabled')?'Отключено прошивкой':'Недоступно в этой версии'}</dd>
  <dt>Последний heartbeat</dt><dd>{entry.heartbeatAt!=null?new Date(entry.heartbeatAt).toLocaleString():'—'}</dd>
  <dt>Свободная RAM (последний heartbeat)</dt><dd>{entry.heartbeat?.heap!=null?entry.heartbeat.heap.toLocaleString()+' байт':'—'}</dd>
  <dt>Uptime (последний heartbeat)</dt><dd>{entry.heartbeat?.uptime!=null?entry.heartbeat.uptime.toLocaleString()+' сек.':'—'}</dd>
 </dl>
-<p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Название из прошивки имеет приоритет над локальным псевдонимом. Удалённая запись пока отключена.</p>
+<p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Название из прошивки имеет приоритет над локальным псевдонимом. Новая публикация /info не является криптографическим подтверждением записи или полномочий. Удалённая запись пока отключена.</p>
 </Panel>
 {/if}
 {#if data.layout.length}
