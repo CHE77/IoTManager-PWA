@@ -1,6 +1,7 @@
 // Real PubSubClient parser and E2 backend. The only transport is an in-memory FIFO.
 #include "../../src/RpcSettingsBackend.cpp"
 #include "RpcMqttDelivery.h"
+#include "settings_channel_fixture.h"
 #include <cassert>
 #include <cstdio>
 #include <deque>
@@ -12,6 +13,7 @@ struct Wire : Client {
     std::deque<uint8_t> input;
     std::vector<uint8_t> sent;
     bool online = false;
+    unsigned shortWrite = 0;
     int connect(IPAddress,uint16_t) override { return 0; }
     int connect(const char*,uint16_t) override {
         online = true;
@@ -20,6 +22,7 @@ struct Wire : Client {
     }
     size_t write(uint8_t b) override { sent.push_back(b); return 1; }
     size_t write(const uint8_t* p,size_t n) override {
+        if (shortWrite && !--shortWrite && n) --n;
         sent.insert(sent.end(),p,p+n);
         return n;
     }
@@ -53,22 +56,6 @@ struct Wire : Client {
     }
 };
 
-struct Authority : ReadAuthority {
-    ReadState state;
-    Authority() {
-        state.localOptIn = state.authenticatedPrivateSession = true;
-        state.cleanSession = state.brokerRejectsRetainedRequests = true;
-        state.deviceTlsVerified = state.clientWssVerified = true;
-        state.binding.device = state.grant.device = 1;
-        state.binding.principal = state.grant.principal = 2;
-        state.binding.connection = 3;
-        state.binding.session = 4;
-        state.grant.role = ReadRole::Viewer;
-        state.grant.revision = 5;
-        state.grant.settingsSafe = true;
-    }
-    ReadState current() override { return state; }
-};
 }
 
 int main() {
@@ -76,6 +63,30 @@ int main() {
     disk.live.bytes = R"({"name":"Lab","weblogin":"u","webpass":"dummy"})";
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
+    for (unsigned failAt : {1u,2u}) {
+        ChannelFixture f;
+        Wire broken;
+        MqttDeliveryClient link(broken,f.session);
+        auto& peer = link.mqtt();
+        peer.setServer("fixture.invalid",1883);
+        assert(peer.connect("fixture"));
+        ++f.authority.state.binding.session;
+        f.target.binding = f.material.binding = f.authority.state.binding;
+        assert(f.session.open(1000) == Result::Allow);
+        bool called = false;
+        peer.setCallback([&](char* name,uint8_t* data,unsigned n) {
+            called = true;
+            assert(link.respond<HostAead>(f.target,f.material,name,data,n,f.work,f.reply)
+                   == Result::Unavailable);
+        });
+        broken.shortWrite = failAt;
+        broken.publish(0,f.frame.topic,std::string(reinterpret_cast<char*>(f.packet),sizeof(f.packet)));
+        assert(!link.poll() && called && !broken.online && !broken.shortWrite);
+        assert(!f.reply.size && !f.reply.topic[0]);
+        assert(f.session.checkBinding(f.target.binding) == Result::Expired);
+        assert(!session_keys::nonzero(f.material.keys.clientToDevice));
+        assert(!session_keys::nonzero(f.material.keys.deviceToClient));
+    }
     Authority authority;
     SettingsReadSession session(authority);
     ReadRequest request;
@@ -118,6 +129,25 @@ int main() {
         }
     });
     assert(mqtt.connect("fixture"));
+    assert(mqtt.getBufferSize() == 256);
+    settings_channel::EncryptedReply boundary;
+    memset(boundary.topic,'x',settings_protocol::maxTopic);
+    boundary.size = sizeof(boundary.bytes);
+    memset(boundary.bytes,0x55,boundary.size);
+    wire.sent.clear();
+    assert(settings_channel::streamReply(mqtt,boundary));
+    assert(wire.sent.size() == 446 && wire.sent[0] == MQTTPUBLISH);
+    assert(wire.sent[1] == 0xbb && wire.sent[2] == 3);
+    assert(wire.sent[3] == 0 && wire.sent[4] == 160);
+    assert(!memcmp(wire.sent.data()+165,boundary.bytes,281));
+    assert(mqtt.getBufferSize() == 256);
+    wire.sent.clear();
+    ++boundary.size;
+    assert(!settings_channel::streamReply(mqtt,boundary) && wire.sent.empty());
+    --boundary.size;
+    assert(mqtt.setBufferSize(166));
+    assert(!settings_channel::streamReply(mqtt,boundary) && wire.sent.empty());
+    assert(mqtt.setBufferSize(256));
     assert(session.open(1000) == Result::Allow);
     assert(adapter.takeDelivery(topic.c_str(),message.size()) == Delivery::Unknown);
     wire.input = {MQTTPINGRESP,0};

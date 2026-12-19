@@ -57,3 +57,44 @@ The host suite uses OpenSSL, synthetic data and the actual E2/G2/G4 code.
 The client suite tests/mqtt-settings-channel.test.js uses the same public
 HKDF fixture and pinned encrypted records. Never use test context, keys
 or counters in deployment.
+
+## G6 loopback MQTT lab
+
+From the firmware root, pass the path to the trusted Extended UI checkout
+containing package.json. The runner executes its test script.
+
+```sh
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction
+```
+
+The optional run needs the installed ESP8266 ArduinoJson and PubSubClient
+sources, g++ with sanitizers, OpenSSL headers, Python cryptography, Node
+with Web Crypto, the client's MQTT.js and Mosquitto with WebSocket support.
+It creates a disposable directory, a temporary CA and separate identities
+for broker, device, reader and observer. It starts a dedicated broker on
+two ephemeral IPv4 loopback ports, requires client certificates and uses
+exact topic ACLs. No configured broker, browser profile or board is used.
+It stops the child broker and removes temporary material on exit.
+
+The C++ fixture runs the installed PubSubClient 2.8 and the real
+MqttDeliveryClient::respond path over pipes. Node handles TLS for the
+fixture and MQTT.js uses WSS with MQTT 5 for the client. The device uses
+MQTT 3.1.1. The broker disables retained messages. The client requires a
+clean CONNACK with Retain Available false and an exact QoS 0 SUBACK. The
+observer receives its own health message and no settings replies.
+
+The lab checks two reads on each of 21 connections with new synthetic
+session material. A pending read is cancelled during disconnect. The
+maximum escaped name and UTC offset -12 produce 218 JSON bytes, 256 G4
+bytes and 276 encrypted bytes. The reply topic is 160 bytes. G6 streams
+the reply with beginPublish, write and endPublish. The MQTT library buffer
+stays at 256 bytes. A separate in-memory test covers the 281-byte capacity
+limit (446 bytes including MQTT framing) and interrupted header/body writes.
+On a short write the adapter stops the connection, closes the session and
+clears the supplied material. Other lifecycle events still require the G5
+owner to release material.
+
+This lab simulates authority, consent and session establishment. It does
+not validate production broker policy, browser certificate selection,
+on-device TLS, provisioning or physical resource limits. No production
+subscription or new capability is enabled.

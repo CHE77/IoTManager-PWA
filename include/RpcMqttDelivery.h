@@ -2,10 +2,23 @@
 #include "RpcSettingsSnapshot.h"
 
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
+#include "RpcSettingsChannel.h"
 #include <PubSubClient.h>
 #include <string.h>
 
 namespace iotm_rpc {
+
+namespace settings_channel {
+// Only use with a freshly sealed G5 result. The caller must abort the
+// transport on any failure, including a partial fixed header.
+inline bool streamReply(PubSubClient& mqtt,const EncryptedReply& reply) {
+    const size_t n = strnlen(reply.topic,sizeof(reply.topic));
+    if (!n || n > protocol::maxTopic || !reply.size || reply.size > sizeof(reply.bytes) ||
+        MQTT_MAX_HEADER_SIZE + 2 + n > mqtt.getBufferSize()) return false;
+    return mqtt.beginPublish(reply.topic,reply.size,false) &&
+           mqtt.write(reply.bytes,reply.size) == reply.size && mqtt.endPublish() == 1;
+}
+}
 
 // Isolated adapter for PubSubClient 2.8 (one packet per loop, byte reads).
 // Observe the same decrypted bytes as the parser. No peek, duplicated payload,
@@ -18,6 +31,28 @@ public:
     MqttDeliveryClient& operator=(const MqttDeliveryClient&) = delete;
 
     PubSubClient& mqtt() { return mqtt_; }
+
+    // Call synchronously at entry to the dedicated settings callback. Both
+    // buffers are caller-owned so they can stay off the ESP8266 stack.
+    template<class Aead>
+    Result respond(const settings_protocol::Target& target,settings_channel::Material& material,
+                   const char* topic,const uint8_t* payload,size_t size,
+                   settings_channel::Workspace& work,settings_channel::EncryptedReply& reply) {
+        settings_channel::Frame frame;
+        frame.delivery = takeDelivery(topic,size);
+        frame.topic = topic;
+        frame.topicSize = topic ? strlen(topic) : 0;
+        frame.bytes = payload;
+        frame.size = size;
+        auto result = settings_channel::receive<Aead>(session_,target,material,frame,work,reply);
+        if (result == Result::Allow && !settings_channel::streamReply(mqtt_,reply)) {
+            stop(); // never append MQTT packets to a truncated publish
+            material.clear();
+            result = Result::Unavailable;
+        }
+        reply = settings_channel::EncryptedReply{};
+        return result;
+    }
 
     bool poll() {
         if (polling_) return false;
