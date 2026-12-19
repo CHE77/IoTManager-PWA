@@ -15,3 +15,12 @@ The device panel displays the explicit disabled management capability. No extra 
 
 ## 0.15.2-beta.1-client.2
 Compatible with firmware pre.9. The device panel distinguishes retained metadata, a new publication on the current MQTT connection, and metadata from a previous connection. A retained packet cannot overwrite a live info packet in the same connection. `rpc-key-proof` is recognized as an advertisement, not as proof or administrative authorization. No new MQTT publication, configuration write, key storage or access policy is introduced. For a rename synchronization check, keep the client connected and save a different name in the local firmware UI. Check the same ID, new name and new `/info` receipt time; firmware serial commit and reboot persistence are separate evidence.
+
+## 0.15.2-beta.1-client.3 — C1
+The Classic decoder now accepts the optional build suffix in an Extended
+version such as `0.15.2-beta.1-pre.9+testing.1`. The previous filter dropped this
+field at the plus sign. The 48-character limit remains. A missing or
+invalid value clears the displayed version on the next accepted info
+packet. Firmware and Git revision are independent. The firmware does
+not currently send a separate web version in this packet. The panel
+uses plain text and preserves the existing source and freshness labels.

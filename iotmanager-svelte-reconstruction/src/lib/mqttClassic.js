@@ -2,6 +2,8 @@ import {CLASSIC_CHART_BYTES,parseClassicChart,mergeClassicChart,boundClassicChar
 import {mqttEndpoint} from './mqttSocket.js';
 import {number,rangeSpec,optionsFor,inputDisplay} from './widgets.js';
 const segment=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
+// Firmware releases may carry both a prerelease and dot-separated build metadata.
+const extendedVersionPattern=/^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export function classicOptions(url,prefix,id){
  const endpoint=mqttEndpoint(url.trim());
  if(new URL(endpoint).search||!/^\/[A-Za-z0-9_-]{1,100}$/.test(prefix)||!segment(id))throw Error('Укажите префикс вида /IoTmanager и точный ID устройства.');
@@ -18,7 +20,7 @@ export function classicPacket(opts,topic,payload,retained=false){
   const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat','rpc-disabled','rpc-key-proof'].includes(x))};
   for(const k of ['platform','build'])if(typeof data[k]==='string'&&data[k].length<=80)value[k]=data[k];
   if(Number.isSafeInteger(data.firmware)&&data.firmware>=0)value.firmware=data.firmware;
-  if(typeof data.extendedVersion==='string'&&data.extendedVersion.length<=48&&/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(data.extendedVersion))value.extendedVersion=data.extendedVersion;
+  if(typeof data.extendedVersion==='string'&&data.extendedVersion.length<=48&&extendedVersionPattern.test(data.extendedVersion))value.extendedVersion=data.extendedVersion;
   if(typeof data.gitRevision==='string'&&/^(?:unknown|[0-9a-f]{7,40}(?:-dirty)?)$/.test(data.gitRevision))value.gitRevision=data.gitRevision;
   return {kind:'info',value,retained};
  }

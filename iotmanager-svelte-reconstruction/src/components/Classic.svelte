@@ -107,7 +107,7 @@
  function selectDevice(next){if(pending||next===selected)return;controlNotice='';selected=next;}
  onDestroy(disconnect);
 </script>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.2</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.3</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>

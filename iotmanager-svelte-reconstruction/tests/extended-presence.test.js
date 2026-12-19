@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {seedClassicFleet} from '../src/lib/classicProfiles.js';
 import assert from 'node:assert/strict';
 import {classicOptions,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicDeviceName,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,finishClassicProbe,classicControlAllowed,classicAvailability,classicBrokerLost,classicInfoSource} from '../src/lib/mqttClassic.js';
 const opts=classicOptions('ws://127.0.0.1:9002/mqtt','/IoTmanager','ESP1');
@@ -66,4 +67,51 @@ test('live info state is independent across controllers',()=>{
  f=add(f,'info',{...info,id:'ESP2'},200,true,'ESP2');
  assert.equal(f.get('ESP1').infoSource,'live');assert.equal(f.get('ESP2').infoSource,'retained');
  assert.equal(classicInfoSource(null,true),'Нет сведений');
+});
+
+const pre9='0.15.2-beta.1-pre.9+testing.1',pre10='0.15.2-beta.1-pre.10';
+const buildInfo={...info,extendedVersion:pre9,gitRevision:'abcdef012345-dirty'};
+test('Extended version survives MQTT bytes, discovery and a version-only publication',()=>{
+ const event=classicDiscoveryPacket(discovery,root+'/info',Buffer.from(JSON.stringify(buildInfo)),true);
+ let fleet=reduceClassicFleet(add(live(),'heartbeat',hb,100),event,110);
+ const before=fleet.get('ESP1');
+ assert.deepEqual(before.info,buildInfo);
+ assert.equal(before.infoSource,'retained');
+ fleet=add(fleet,'info',{...buildInfo,extendedVersion:pre10},120);
+ const after=fleet.get('ESP1');
+ assert.deepEqual(after.info,{...before.info,extendedVersion:pre10});
+ assert.equal(after.infoAt,120);
+ assert.equal(after.infoSource,'live');
+ assert.equal(after.data,before.data);
+ assert.equal(after.heartbeat,before.heartbeat);
+ assert.equal(after.lastSeen,100);
+ assert.equal(add(fleet,'info',buildInfo,130,true),fleet);
+});
+test('invalid or absent version clears the old version and preserves independent metadata',()=>{
+ const fleet=add(emptyClassicFleet(),'info',buildInfo);
+ for(const extendedVersion of [undefined,null,500,{},[pre9],'',pre9+' ', ' '+pre10,pre10+'\n',
+  '1.2','1.2.3+','1.2.3+a+b','1.2.3+test..1','1.2.3+<tag>','1.2.3+'+'x'.repeat(43)]){
+  const e=add(fleet,'info',{...buildInfo,extendedVersion},200).get('ESP1');
+  assert.deepEqual(e.info,{...info,gitRevision:buildInfo.gitRevision});
+  assert.equal(e.infoAt,200);
+ }
+ for(const extendedVersion of ['1.2.3+build.42','1.2.3+'+'x'.repeat(42)]){
+  assert.equal(pkt('info',{...info,extendedVersion}).packet.value.extendedVersion,extendedVersion);
+ }
+});
+test('cached version is marked previous on broker loss and replaced on reconnect',()=>{
+ const lost=classicBrokerLost(add(emptyClassicFleet(),'info',buildInfo));
+ const previous=lost.get('ESP1');
+ assert.equal(previous.infoSource,'previous');
+ assert.equal(previous.info.extendedVersion,pre9);
+ const seeded=seedClassicFleet({devices:[{id:'ESP1',name:'alias'}]});
+ assert.equal(seeded.get('ESP1').info,undefined);
+ assert.equal(classicDeviceName(seeded.get('ESP1'),'alias','ESP1'),'alias');
+ const retained=add(seeded,'info',{...buildInfo,extendedVersion:pre10},200,true);
+ assert.equal(retained.get('ESP1').infoSource,'retained');
+ assert.equal(retained.get('ESP1').info.extendedVersion,pre10);
+ const current=add(retained,'info',info,300).get('ESP1');
+ assert.equal(current.infoSource,'live');
+ assert.equal(current.info.extendedVersion,undefined);
+ assert.equal(current.lastSeen,null);
 });
