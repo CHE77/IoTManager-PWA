@@ -110,6 +110,13 @@ authority. It makes no MQTT connection and is outside the production entry
 graph. Switch controllers during a delayed read, retry a timeout and check
 expiry. Use Новая сессия after the test lease expires.
 
+Select Разрешение владельца for the G8 local owner simulation. The
+60-second budget includes time spent deciding. Deny, or allow and read,
+then revoke during a refresh. The panel must immediately discard the
+snapshot and ignore late replies. Changing devices or starting another
+session requires a new decision. These controls are a separate simulation
+of a trusted local action and cannot approve a real device or broker session.
+
 Run node --test tests/settings-panel.test.js for selection and lifecycle
 tests. The G6 broker runner also feeds real G6 results through the panel
 state module in Node. Browser rendering and broker tests remain separate.
