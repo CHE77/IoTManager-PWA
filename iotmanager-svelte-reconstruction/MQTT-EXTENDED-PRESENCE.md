@@ -24,3 +24,28 @@ invalid value clears the displayed version on the next accepted info
 packet. Firmware and Git revision are independent. The firmware does
 not currently send a separate web version in this packet. The panel
 uses plain text and preserves the existing source and freshness labels.
+
+## 0.15.2-beta.1-client.6 — H4 name continuity
+
+The normal MQTT app saves only the validated name and local receipt time
+from a fresh /info in an existing profile. Keep this label separate from
+the legacy alias and heartbeat. Apply the firmware's 96-byte UTF-8 rules.
+Preserve internal spaces and display names as isolated text. A change
+updates immediately. Identical observations within 30 seconds skip the
+storage write. Ignore older observations from a stale tab. The controller
+ID, MQTT topics, heartbeat and control state are independent of the name.
+
+Protocol 1 has no ordering field for names. When a retained name differs
+from a saved live observation, show both and keep the profile label until
+the next non-retained publication. Retained data alone can supply an
+initial display name but never populates lastName. Only the ordinary
+HELLO is needed to refresh /info on supported firmware. This display
+logic has no access to the rename lab, settings snapshots or receipts.
+
+To check with a synthetic broker, save a discovery profile with two IDs.
+Select the second one, publish a fresh /info and change only its name.
+Disconnect, change the retained name and reconnect. Verify selection,
+both displayed names, then resolution after a fresh publication. Reload
+offline and check the saved ID, name and independent heartbeat time.
+Changing the prefix must hide the previous fleet. Reverting to a local
+alias should preserve heartbeat history. No automated command replay.

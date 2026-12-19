@@ -1,4 +1,4 @@
-# MQTT PWA — client.4
+# MQTT PWA — client.6
 
 Run npm run build and npm run preview in iotmanager-svelte-reconstruction.
 Open http://127.0.0.1:4173/?mode=mqtt-classic on that computer. For other
@@ -17,16 +17,25 @@ and removes only superseded shell caches on activation. No reload during
 an operation. No background commands, automatic reconnect or replay.
 The separate embedded bundle has no service worker.
 
-Saved profiles may retain a small display-only heartbeat preview per
-known device at most once per 30 seconds. Only receipt time, uptime and
-optional heap are retained. Live state always starts empty. Forgetting
+Saved profiles retain a display-only heartbeat preview per known device
+at most once per 30 seconds. It contains receipt time, uptime and optional
+heap. A separate lastName field holds the last valid name received in
+a non-retained /info publication and its local receipt time. The user
+alias stays separate. Both previews are local to the browser origin and
+profile. Neither supplies a live status, version or capability. Forgetting
 a device, deleting its profile or changing connection scope drops that
-preview. When the browser reports offline, the MQTT session closes and
+both previews. When the browser reports offline, the MQTT session closes and
 a read-only view shows the selected profile's stale previews. Reconnect
 explicitly on return. A broker outage with a working network still uses
 the normal broker-lost indication. A foregrounded connected client asks
 for fresh data when the HELLO interval permits. The browser may suspend
 a hidden app.
+
+After restarting the app, a cached name is marked as coming from the
+profile. A conflicting retained name appears separately until a fresh
+/info arrives. Use HELLO to request an update. Changing a local alias
+while firmware metadata is unavailable clears the cached name for that
+device and keeps its heartbeat preview.
 
 ## Verification
 

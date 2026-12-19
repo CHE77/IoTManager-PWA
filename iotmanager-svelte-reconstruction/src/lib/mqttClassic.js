@@ -1,5 +1,7 @@
 import {CLASSIC_CHART_BYTES,parseClassicChart,mergeClassicChart,boundClassicChartFleet} from './classicCharts.js';
 import {mqttEndpoint} from './mqttSocket.js';
+import {inspectDeviceName} from './settingsName.js';
+const infoDecoder=new TextDecoder('utf-8',{fatal:true});
 import {number,rangeSpec,optionsFor,inputDisplay} from './widgets.js';
 const segment=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
 // Firmware releases may carry both a prerelease and dot-separated build metadata.
@@ -12,11 +14,16 @@ export function classicOptions(url,prefix,id){
 }
 export function classicPacket(opts,topic,payload,retained=false){
  if(typeof topic!=='string'||!topic.startsWith(opts.root+'/')||payload.length>CLASSIC_CHART_BYTES)return null;
- const tail=topic.slice(opts.root.length+1);let data;try{data=JSON.parse(String(payload))}catch{return null}
+ const tail=topic.slice(opts.root.length+1);let data;
+ try{
+  if(tail==='info'&&payload.length>1024)return null;
+  const text=tail==='info'&&payload instanceof Uint8Array?infoDecoder.decode(payload):String(payload);
+  data=JSON.parse(text);
+ }catch{return null}
  if(!data||typeof data!=='object'||Array.isArray(data))return null;
  if(tail==='state')return typeof data.status==='string'?{kind:'state',value:data.status,retained}:null;
  if(tail==='info'){
-  if(payload.length>1024||data.id!==opts.root.split('/').pop()||typeof data.name!=='string'||new TextEncoder().encode(data.name).length>96||!data.name||data.protocol!==1||!Array.isArray(data.capabilities)||data.capabilities.length>16||!data.capabilities.includes('info'))return null;
+  if(data.id!==opts.root.split('/').pop()||inspectDeviceName(data.name).issue||data.protocol!==1||!Array.isArray(data.capabilities)||data.capabilities.length>16||!data.capabilities.includes('info'))return null;
   const value={id:data.id,name:data.name,protocol:1,capabilities:data.capabilities.filter(x=>['info','heartbeat','rpc-disabled','rpc-key-proof'].includes(x))};
   for(const k of ['platform','build'])if(typeof data[k]==='string'&&data[k].length<=80)value[k]=data[k];
   if(Number.isSafeInteger(data.firmware)&&data.firmware>=0)value.firmware=data.firmware;
@@ -163,7 +170,7 @@ export function reduceClassicFleet(fleet,event,now=Date.now()){
  if(packet.kind==='info'){
   // A cached retained packet is not fresh evidence of a local rename.
   if(packet.retained&&old.infoSource==='live')return fleet;
-  const next=new Map(fleet);next.set(device,{...old,info:packet.value,infoAt:now,infoSource:packet.retained?'retained':'live'});return next;
+  const next=new Map(fleet);next.set(device,{...old,info:packet.value,infoAt:now,infoRetained:!!packet.retained,infoSource:packet.retained?'retained':'live'});return next;
  }
  if(packet.kind==='heartbeat'){
   const h=packet.value,prior=old.heartbeat;
@@ -216,6 +223,21 @@ export function tickClassicHeartbeat(fleet,now=Date.now()){
 export function classicNeedsProbe(fleet){return !fleet.size||[...fleet.values()].some(e=>!e.heartbeat||e.needsSync);}
 export function beginClassicProbe(fleet){return new Map([...fleet].map(([id,e])=>[id,{...e,needsSync:false}]));}
 export function classicDeviceName(entry,alias,id){return entry?.info?.name||alias||id||'—';}
+// Protocol 1 has no generation in /info. A different retained name on
+// reconnect might be older or newer. Show both until a new publication.
+export function classicNameView(entry,device,id,online){
+ const saved=device?.id===id?device:null;
+ const last=saved?.lastName;
+ const reported=entry?.info?.name;
+ const conflict=!!last&&entry?.infoRetained&&reported!==last.value;
+ if(last&&(!reported||conflict)){
+  return {name:last.value,source:'Последняя публикация /info в этом браузере',
+   at:last.at,cached:true,brokerName:conflict?reported:null};
+ }
+ return {name:classicDeviceName(entry,saved?.name,id),at:entry?.infoAt,
+  source:reported?classicInfoSource(entry,online):saved?.name?'Локальный псевдоним':'ID контроллера',
+  cached:false,brokerName:null};
+}
 export function classicInfoSource(entry,brokerOnline){
  if(!entry?.info)return 'Нет сведений';
  if(!brokerOnline||entry.infoSource==='previous')return 'Из предыдущего подключения';

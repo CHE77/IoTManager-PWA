@@ -1,7 +1,13 @@
 import {classicOptions,classicDiscoveryOptions,emptyClassic} from './mqttClassic.js';
+import {inspectDeviceName} from './settingsName.js';
 export const CLASSIC_PROFILE_KEY='iotm.classic.profiles.v1';
 const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id);
 const cleanName=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
+function nameOf(label){
+ if(!Number.isSafeInteger(label?.at)||label.at<=0||label.at>8640000000000000||
+    inspectDeviceName(label.value).issue)return null;
+ return {value:label.value,at:label.at};
+}
 // A display-only diagnostic. Never hydrate the live fleet from this snapshot.
 function previewOf(value){
  const uint=n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff;
@@ -16,8 +22,8 @@ export function normalizeClassicProfile(p){
  const devices=[],seen=new Set();
  for(const d of Array.isArray(p.devices)?p.devices.slice(0,100):[]){
   if(!d||!validId(d.id)||seen.has(d.id)||(!discovery&&d.id!==opts.id))continue;
-  const preview=previewOf(d.preview);
-  seen.add(d.id);devices.push({id:d.id,name:cleanName(d.name,80),...(preview?{preview}:{})});
+  const preview=previewOf(d.preview),lastName=nameOf(d.lastName);
+  seen.add(d.id);devices.push({id:d.id,name:cleanName(d.name,80),...(preview?{preview}:{}),...(lastName?{lastName}:{})});
  }
  return {name,url:opts.endpoint,prefix:opts.prefix,username,discovery,id:discovery?'':opts.id,devices};
 }
@@ -28,11 +34,13 @@ export function readClassicProfiles(storage){
 function write(storage,d){storage.setItem(CLASSIC_PROFILE_KEY,JSON.stringify(d));return d;}
 export function saveClassicProfile(storage,raw){
  const p=normalizeClassicProfile(raw),d=readClassicProfiles(storage),old=d.profiles.find(x=>x.name===p.name);
- // Only a heartbeat on the same saved connection may supply a preview.
+ // Never copy display snapshots from a form or a different connection.
  for(const device of p.devices){
   delete device.preview;
+  delete device.lastName;
   const prior=sameClassicScope(old,p)&&old.devices.find(d=>d.id===device.id);
   if(prior?.preview)device.preview=prior.preview;
+  if(prior?.lastName)device.lastName=prior.lastName;
  }
  if(old&&!sameClassicScope(old,p)&&raw.devices===undefined)p.devices=[];
  else if(old&&sameClassicScope(old,p)&&raw.devices===undefined)p.devices=old.devices;
@@ -40,15 +48,35 @@ export function saveClassicProfile(storage,raw){
 }
 export function selectClassicProfile(storage,name){const d=readClassicProfiles(storage);if(!d.profiles.some(p=>p.name===name))throw Error('Профиль не найден');return write(storage,{...d,selected:name});}
 export function deleteClassicProfile(storage,name){const d=readClassicProfiles(storage),profiles=d.profiles.filter(p=>p.name!==name);return write(storage,{profiles,selected:d.selected===name?'':d.selected});}
-export function rememberClassicDevices(storage,name,scope,ids){
+export function rememberClassicDevices(storage,name,scope,ids,fleet){
  const d=readClassicProfiles(storage),p=d.profiles.find(x=>x.name===name);if(!sameClassicScope(p,scope))return d;
- const devices=[...p.devices];for(const id of ids){if(devices.length>=100)break;if(validId(id)&&(p.discovery||id===p.id)&&!devices.some(x=>x.id===id))devices.push({id,name:''});}
- if(devices.length===p.devices.length)return d;
- return write(storage,{...d,profiles:d.profiles.map(x=>x.name===name?{...x,devices}:x)});
+ let changed=false;
+ for(const id of ids){
+  if(!validId(id)||(!p.discovery&&id!==p.id))continue;
+  let device=p.devices.find(x=>x.id===id);
+  if(!device){
+   if(p.devices.length>=100)continue;
+   device={id,name:''};
+   p.devices.push(device);
+   changed=true;
+  }
+  const entry=fleet?.get(id);
+  if(entry?.infoSource!=='live'||entry.infoRetained||entry.info?.id!==id)continue;
+  const label=nameOf({value:entry.info.name,at:entry.infoAt});
+  const old=device.lastName;
+  if(!label||old&&(label.at<old.at||old.value===label.value&&label.at-old.at<30000))continue;
+  device.lastName=label;
+  changed=true;
+ }
+ return changed?write(storage,d):d;
 }
 export function nameClassicDevice(storage,name,scope,id,alias){
  const d=readClassicProfiles(storage),p=d.profiles.find(x=>x.name===name);if(!sameClassicScope(p,scope)||!p.devices.some(x=>x.id===id))throw Error('Сначала сохраните профиль и получите данные устройства');
- return write(storage,{...d,profiles:d.profiles.map(x=>x.name===name?{...x,devices:x.devices.map(x=>x.id===id?{id,name:cleanName(alias,80)}:x)}:x)});
+ const device=p.devices.find(x=>x.id===id);
+ device.name=cleanName(alias,80);
+ // Explicitly switching back to an alias on older firmware clears only the display name.
+ delete device.lastName;
+ return write(storage,d);
 }
 export function forgetClassicDevice(storage,name,id){const d=readClassicProfiles(storage);return write(storage,{...d,profiles:d.profiles.map(p=>p.name===name?{...p,devices:p.devices.filter(x=>x.id!==id)}:p)});}
 export function seedClassicFleet(p){return new Map((p?.devices||[]).map(d=>[d.id,{data:emptyClassic(),lastSeen:null}]));}

@@ -1,11 +1,12 @@
 <script>
  import {onMount,onDestroy} from 'svelte';
+ import {version} from '../../package.json';
  import {rememberClassicHeartbeat,normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
  import SettingsSafe from './SettingsSafe.svelte';
- import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicDeviceName,classicInfoSource,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
+ import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicNameView,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
  let client=null,epoch=0,broker='offline',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
@@ -13,21 +14,46 @@
  let autoProbe=null,probe=null,nextProbeAt=0,extendedNotice='';
  let profiles=[],profileName='Домашний MQTT',savedName='',profileNotice='',activeScope=null;
  $: savedProfile=profiles.find(p=>p.name===savedName);
- $: aliases=new Map((savedProfile?.devices||[]).map(d=>[d.id,d.name]));
  $: profileMatches=matchesProfile(savedProfile,url,prefix,id,user,discovery);
+ $: savedDevices=new Map((profileMatches?savedProfile.devices:[]).map(d=>[d.id,d]));
  function scope(){return normalizeClassicProfile({name:profileName,url,prefix,id,username:user,discovery});}
  function matchesProfile(p,url,prefix,id,user,discovery){try{return sameClassicScope(p,normalizeClassicProfile({name:'scope',url,prefix,id,username:user,discovery}))}catch{return false}}
  function applyStore(d){profiles=d.profiles;savedName=d.selected;}
- function loadProfile(p){profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;notice='';error='';controlNotice='';profileNotice='Профиль загружен. Введите пароль и подключитесь.';}
+ function loadProfile(p){profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;activeScope=null;notice='';error='';controlNotice='';profileNotice='Профиль загружен. Введите пароль и подключитесь.';}
  function chooseProfile(name){if(client||loading||!name)return;try{const d=selectClassicProfile(localStorage,name);applyStore(d);loadProfile(d.profiles.find(p=>p.name===name));}catch(e){profileNotice=e.message;}}
- function saveConnection(){try{const p=scope(),old=profiles.find(x=>x.name===p.name);const devices=sameClassicScope(old,p)?old.devices:[];const d=saveClassicProfile(localStorage,{...p,devices});applyStore(d);if(sameClassicScope(activeScope,p))rememberDevices([...fleet].filter(([,e])=>e.lastSeen!==null).map(([id])=>id));else if(!client&&!loading){fleet=seedClassicFleet(d.profiles[0]);selected=discovery?([...fleet.keys()][0]||''):p.id;}profileNotice='Профиль сохранён без пароля.';}catch(e){profileNotice='Не удалось сохранить: '+e.message;}}
- function rememberDevices(ids){if(!savedName||!activeScope)return;try{applyStore(rememberClassicDevices(localStorage,savedName,activeScope,ids));}catch{profileNotice='Не удалось сохранить список устройств в браузере.';}}
- function renameDevice(device,name){try{applyStore(nameClassicDevice(localStorage,savedName,scope(),device,name));profileNotice='Имя контроллера сохранено.';}catch(e){profileNotice=e.message;}}
+ function saveConnection(){
+  try{
+   const p=scope();
+   // Keep the latest scoped aliases and snapshots even if another tab edited them.
+   const d=saveClassicProfile(localStorage,{...p,devices:undefined});
+   applyStore(d);
+   profileNotice='Профиль сохранён без пароля.';
+   if(sameClassicScope(activeScope,p)){
+    const ids=[...fleet].filter(([,e])=>e.lastSeen!==null||e.infoSource==='live').map(([id])=>id);
+    rememberDevices(ids);
+   }else if(!client&&!loading){
+    opts=null;activeScope=null;
+    fleet=seedClassicFleet(d.profiles[0]);
+    selected=discovery?([...fleet.keys()][0]||''):p.id;
+   }
+  }catch(e){profileNotice='Не удалось сохранить: '+e.message;}
+ }
+ function rememberDevices(ids){
+  if(!savedName||!activeScope)return;
+  try{
+   const state=rememberClassicDevices(localStorage,savedName,activeScope,ids,import.meta.env.IOTM_PWA?fleet:undefined);
+   // Background publications must not switch this tab to another tab's profile.
+   profiles=state.profiles;
+  }catch{profileNotice='Не удалось сохранить список устройств в браузере.';}
+ }
+ function renameDevice(device,name){try{applyStore(nameClassicDevice(localStorage,savedName,scope(),device,name));profileNotice='Локальный псевдоним сохранён в браузере.';}catch(e){profileNotice=e.message;}}
  function forgetDevice(device){if(client||loading)return;try{applyStore(forgetClassicDevice(localStorage,savedName,device));fleet=new Map(fleet);fleet.delete(device);if(selected===device)selected=[...fleet.keys()][0]||'';}catch(e){profileNotice=e.message;}}
- function removeProfile(){if(client||loading||!savedName)return;try{applyStore(deleteClassicProfile(localStorage,savedName));fleet=emptyClassicFleet();selected='';opts=null;profileNotice='Профиль удалён.';}catch(e){profileNotice=e.message;}}
+ function removeProfile(){if(client||loading||!savedName)return;try{applyStore(deleteClassicProfile(localStorage,savedName));fleet=emptyClassicFleet();selected='';opts=null;activeScope=null;profileNotice='Профиль удалён.';}catch(e){profileNotice=e.message;}}
  onMount(()=>{try{const d=readClassicProfiles(localStorage);applyStore(d);const p=d.profiles.find(x=>x.name===d.selected);if(p)loadProfile(p);}catch{profileNotice='Хранилище браузера недоступно.';}});
- $: currentDevice=discovery?selected:(opts?.id||id);
- $: entry=fleet.get(currentDevice);
+ $: visibleFleet=(activeScope?matchesProfile(activeScope,url,prefix,id,user,discovery):profileMatches)?fleet:emptyClassicFleet();
+ $: currentDevice=discovery?(visibleFleet.has(selected)?selected:''):id;
+ $: entry=visibleFleet.get(currentDevice);
+ $: label=classicNameView(entry,savedDevices.get(currentDevice),currentDevice,broker==='online');
  $: data=entry?.data||emptyClassic();
  $: chartView=classicChartView(data);
  $: lastMessage=entry?.lastSeen!=null?new Date(entry.lastSeen).toLocaleTimeString():'';
@@ -38,7 +64,7 @@
  function disconnect(){if(pending)finishControl('unknown','Связь прервана. Результат неизвестен; повторной отправки нет.');requiresRefresh=false;epoch++;clearTimeout(timer);clearInterval(autoProbe);timer=null;autoProbe=null;probe=null;const old=client;client=null;old?.end(true);broker='offline';ready=false;loading=false;fleet=classicBrokerLost(fleet);password='';}
  function fail(message){disconnect();error=message;}
  async function connect(){if(client||loading)return;error='';notice='';controlNotice='';extendedNotice='';loading=true;const e=++epoch;try{
-  opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});const stored=profiles.find(p=>p.name===savedName);fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();selected=discovery?([...fleet.keys()][0]||''):opts.id;if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});const mqtt=await import('mqtt');if(e!==epoch)return;
+  opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});const stored=profiles.find(p=>p.name===savedName);fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();selected=discovery?(fleet.has(selected)?selected:[...fleet.keys()][0]||''):opts.id;if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});const mqtt=await import('mqtt');if(e!==epoch)return;
   const c=client=mqtt.connect(opts.endpoint,{username:activeScope.username||undefined,password:password||undefined,clientId:'iotm-classic-'+crypto.randomUUID(),protocolVersion:4,clean:true,reconnectPeriod:0,connectTimeout:7000,queueQoSZero:false});password='';
   c.on('error',()=>{if(e===epoch)fail('Ошибка MQTT: проверьте адрес, учётные данные и ACL брокера.')});
   c.on('close',()=>{if(e===epoch)fail('Соединение с брокером закрыто. Подключитесь заново.')});
@@ -69,7 +95,9 @@
    const after=fleet.get(event.device);
    if(p.kind==='heartbeat'&&after!==before&&after?.needsSync&&!probe)nextProbeAt=Math.min(nextProbeAt,Date.now()+1000);
    if(pending&&pending.device===event.device&&p.kind==='heartbeat'&&before?.heartbeat&&before.heartbeat.session!==after?.heartbeat?.session)finishControl('unknown','MQTT-сессия контроллера изменилась. Результат неизвестен.');
-   if((classicLivePacket(p)||p.kind==='info'||p.kind==='heartbeat')&&fleet.has(event.device)&&sameClassicScope(savedProfile,activeScope)&&!savedProfile?.devices.some(d=>d.id===event.device))rememberDevices([event.device]);
+   const liveName=p.kind==='info'&&!p.retained&&after?.info===p.value;
+   if((classicLivePacket(p)||p.kind==='info'||p.kind==='heartbeat')&&after&&sameClassicScope(savedProfile,activeScope)&&
+      (liveName||!savedProfile.devices.some(d=>d.id===event.device)))rememberDevices([event.device]);
    if(p.kind==='heartbeat'&&after?.heartbeat===p.value&&savedName&&import.meta.env.IOTM_PWA&&import.meta.env.PROD){
     try{rememberClassicHeartbeat(localStorage,savedName,activeScope,event.device,p.value,after.heartbeatAt);}
     catch{profileNotice='Не удалось сохранить время и показатели heartbeat для просмотра без сети.';}
@@ -118,7 +146,7 @@
  onDestroy(disconnect);
 </script>
 <svelte:document on:visibilitychange={resume}/>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">0.15.2-beta.1-client.5</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">{version}</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
 <main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
@@ -133,26 +161,32 @@
 <label class="setting-row">Пользователь<input bind:value={user} disabled={!!client||loading}/></label>
 <label class="setting-row">Пароль<input type="password" bind:value={password} disabled={!!client||loading} autocomplete="current-password"/></label>
 <button disabled={!!client||loading}>Подключить</button> <button type="button" disabled={!client&&!loading} on:click={disconnect}>Отключить</button> <button type="button" disabled={!ready||loading||!!pending} on:click={()=>refresh()}>Обновить (HELLO)</button>
-</form><p class="hint">Для удалённого брокера необходим WSS. Адрес, пользователь и список устройств сохраняются только в этом браузере. Пароль не сохраняется; при новом подключении его нужно ввести снова. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
+</form><p class="hint">Для удалённого брокера необходим WSS. В профиле этого браузера хранятся адрес, пользователь, список устройств и последнее имя из свежей публикации /info с временем получения. Пароль не сохраняется; при новом подключении его нужно ввести снова. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
 {#if error}<p class="error">{error}</p>{/if}{#if extendedNotice}<p class="notice">{extendedNotice}</p>{/if}{#if notice}<p class="notice">{notice}</p>{/if}
-<p>Контроллер: {classicDeviceName(entry,profileMatches&&aliases.get(currentDevice),currentDevice)} · {availability} · Виджетов: {data.layout.length} · Значений: {Object.keys(data.values).length} · Последнее сообщение: {lastMessage||'—'}</p><p class="hint">Heartbeat каждые 15 секунд: задержка от 35 с, нет связи от 50 с. Для старых устройств остаётся HELLO каждые 60 с (окно 5 с). Если все известные устройства присылают heartbeat, периодический HELLO не нужен. Ручной HELLO обновляет виджеты и историю; во время запроса команды временно недоступны. Offline от LWT отличается от отсутствия ответа. Статус брокера не является статусом контроллера. Устаревшие retained-значения виджетов игнорируются. История графиков принимается при HELLO и последующих публикациях. Запись конфигурации через Classic отключена.</p></Panel>
+<p>Контроллер: <bdi>{label.name}</bdi>{label.cached?' (из профиля)':''} · {availability} · Виджетов: {data.layout.length} · Значений: {Object.keys(data.values).length} · Последнее сообщение: {lastMessage||'—'}</p><p class="hint">Heartbeat каждые 15 секунд: задержка от 35 с, нет связи от 50 с. Для старых устройств остаётся HELLO каждые 60 с (окно 5 с). Если все известные устройства присылают heartbeat, периодический HELLO не нужен. Ручной HELLO обновляет виджеты и историю; во время запроса команды временно недоступны. Offline от LWT отличается от отсутствия ответа. Статус брокера не является статусом контроллера. Устаревшие retained-значения виджетов игнорируются. История графиков принимается при HELLO и последующих публикациях. Запись конфигурации через Classic отключена.</p></Panel>
 {#if discovery}
 <Panel title="Обнаруженные контроллеры">
-<p>В списке: {fleet.size} (сохранённые и обнаруженные). Сохранённые устройства не считаются доступными до свежего ответа. Видимость новых устройств определяется ACL.</p>
-{#each [...fleet.entries()].sort(([a],[b])=>a.localeCompare(b)) as [device,entry] (device)}
-<button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}>{classicDeviceName(entry,profileMatches&&aliases.get(device),device)}{device===selected?' · выбран':''}</button>
-<span> · {entry.info?.name||(profileMatches&&aliases.get(device))?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
-{#if !entry.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===device)}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={aliases.get(device)||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label>{/if}{#if profileMatches&&savedProfile?.devices.some(d=>d.id===device)} <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
+<p>В списке: {visibleFleet.size} (сохранённые и обнаруженные). Сохранённые устройства не считаются доступными до свежего ответа. Видимость новых устройств определяется ACL.</p>
+{#each [...visibleFleet.entries()].sort(([a],[b])=>a.localeCompare(b)) as [device,entry] (device)}
+{@const saved=savedDevices.get(device)}
+{@const row=classicNameView(entry,saved,device,broker==='online')}
+<button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}><bdi>{row.name}</bdi>{device===selected?' · выбран':''}</button>
+<span> · {row.cached?'из профиля · '+device+' · ':entry.info?.name||saved?.name?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
+{#if !entry.info?.name&&saved}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={saved.name||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label>{/if}{#if saved} <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
 {/each}
-{#if !fleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
+{#if !visibleFleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
 </Panel>
 {/if}
 {#if entry}
 <Panel title="Сведения о контроллере">
 <dl class="device-info">
- <dt>Название устройства</dt><dd>{classicDeviceName(entry,profileMatches&&aliases.get(currentDevice),currentDevice)}</dd>
- <dt>Источник названия /info</dt><dd>{classicInfoSource(entry,broker==='online')}</dd>
- <dt>Получено /info</dt><dd>{entry.infoAt!=null?new Date(entry.infoAt).toLocaleString():'—'}</dd>
+ <dt>Название устройства</dt><dd><bdi>{label.name}</bdi></dd>
+ <dt>Источник названия</dt><dd>{label.source}</dd>
+ <dt>{label.cached?'Получено ранее':'Получено /info'}</dt><dd>{label.at!=null?new Date(label.at).toLocaleString():'—'}</dd>
+ {#if label.brokerName}
+  <dt>Другое имя у брокера</dt>
+  <dd><bdi>{label.brokerName}</bdi> · retained. Чтобы уточнить имя, нажмите «Обновить (HELLO)» после подключения.</dd>
+ {/if}
  <dt>ID</dt><dd>{currentDevice}</dd>
  <dt>Состояние</dt><dd>{availability}</dd>
  <dt>Платформа</dt><dd>{entry.info?.platform||'—'}</dd>
@@ -167,14 +201,14 @@
  <dt>Свободная RAM (последний heartbeat)</dt><dd>{entry.heartbeat?.heap!=null?entry.heartbeat.heap.toLocaleString()+' байт':'—'}</dd>
  <dt>Uptime (последний heartbeat)</dt><dd>{entry.heartbeat?.uptime!=null?entry.heartbeat.uptime.toLocaleString()+' сек.':'—'}</dd>
 </dl>
-<p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Название из прошивки имеет приоритет над локальным псевдонимом. Новая публикация /info не является криптографическим подтверждением записи или полномочий. Удалённая запись пока отключена.</p>
+<p class="hint">Сведения /info могут быть сохранены брокером. RAM и uptime относятся к последнему полученному heartbeat, а не обязательно к текущему состоянию. Свежая публикация /info обновляет имя. Изменение локального псевдонима сбрасывает сохранённое имя только в этом профиле. Новая публикация /info не является криптографическим подтверждением записи или полномочий. Удалённая запись пока отключена.</p>
 </Panel>
 <SettingsSafe scope={activeScope} root={activeOpts?.root}
  state={broker==='online'?entry.data.state:'broker_lost'}
  disabled={entry.info?.capabilities.includes('rpc-disabled') ?? false}/>
 {/if}
 {#if data.layout.length}
-<Panel title="Управление MQTT">{#if !discovery&&!entry?.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={aliases.get(id)||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
+<Panel title="Управление MQTT">{#if !discovery&&!entry?.info?.name&&profileMatches&&savedProfile?.devices.some(d=>d.id===id)}<label>Локальное имя (старые прошивки) <input value={savedDevices.get(id)?.name||''} maxlength="80" on:change={e=>renameDevice(id,e.currentTarget.value)}/></label>{/if}<p class="hint">Управляющие виджеты доступны после получения их состояния. Кнопка действия не гарантирует ответ состояния. Права публикации задаются ACL брокера. Classic не передаёт тип модуля или сценарий; переключение может управлять физической нагрузкой.</p>{#if requiresRefresh}<p class="error">Обновите данные (HELLO) перед новой командой.</p>{/if}
 {#if controlNotice}<p class="notice" role="status">{controlNotice}</p>{/if}
 </Panel>
 {#if data.layout.some(w=>w.widget==='chart')}<Panel title="История графиков"><p class="hint">Точек в памяти: {chartView.count}. {chartView.truncated?'Старые точки обрезаны по лимиту. ':''}Данные получены от контроллера, полнота истории не гарантирована. {availability}. История не сохраняется при закрытии страницы. Выбор даты графика пока отключён.</p></Panel>{/if}
@@ -186,6 +220,9 @@
 .device-info dt{font-weight:500;overflow-wrap:anywhere;}
 .device-info dd{margin:0;overflow-wrap:anywhere;}
 header{height:auto;min-height:48px;flex-wrap:wrap;padding-block:8px}
+header .lab-label{display:inline;color:#52666d}
+bdi{white-space:pre-wrap;overflow-wrap:anywhere}
+main :global(button){max-width:100%;white-space:normal;overflow-wrap:anywhere}
 main{overflow-wrap:anywhere}
 @media(max-width:639px){
  header{gap:4px 10px}

@@ -65,7 +65,12 @@
    <div class="dashboard-grid">
     {#each lastProfile.devices as device (device.id)}
      <article class="panel">
-      <h3>{device.name||device.id}</h3>
+      <h3><bdi>{device.lastName?.value||device.name||device.id}</bdi></h3>
+      {#if device.lastName||device.name}<small>ID · {device.id}</small>{/if}
+      {#if device.lastName}
+       <p>Имя из последней публикации /info</p>
+       <time datetime={new Date(device.lastName.at).toISOString()}>{new Date(device.lastName.at).toLocaleString('ru-RU')}</time>
+      {/if}
       {#if device.preview}
        <p>Последний сохранённый heartbeat</p>
        <time datetime={new Date(device.preview.at).toISOString()}>{new Date(device.preview.at).toLocaleString('ru-RU')}</time>
@@ -95,6 +100,7 @@
  h1{font-size:clamp(28px,5vw,40px);margin:26px 0 4px}
  h2{font-size:20px;margin:28px 0 12px}
  h3{font-size:18px;margin:0}
+ bdi{white-space:pre-wrap}
  p{margin:6px 0}
  article{margin:0;padding:18px;background:white}
  article p{font-size:14px;color:#52666d;margin-top:16px}
