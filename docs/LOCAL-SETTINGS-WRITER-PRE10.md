@@ -103,3 +103,89 @@ save and persistence after an ordinary reboot still require evidence.
 Interrupted-write and power-loss recovery remain unverified. Use
 backed-up test hardware with safe loads, firmware-only local upload,
 and keep remote administration disabled. No release version change.
+
+### Increment D follow-up (owner report, before E1)
+
+On ESP8266 esp8266_4mb, 4473e935fb0f-dirty, release
+0.15.2-beta.1-pre.9+testing.1 (firmware 500, web 502), the owner saw
+COMMITTED_VERIFIED and the locally changed name survived a normal reboot.
+Separate heap readings were 30640 B at startup, 24672 B in heartbeat and
+21.83 kB after saving. No minimum was measured. This leaves ESP32, DST
+persistence and interrupted writes unverified.
+
+## Increment E1 — read-only inspection at boot (pre.10 candidate)
+
+Only IOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1 runs the inspection. After the
+maintenance exit and before globalVarsSync(), use the original mount result
+once. An unmounted filesystem skips both reads. The inspector reads only
+/settings.json and /.rpc-settings.tmp. It never creates, promotes, removes
+or repairs either file. It logs one fixed line without file contents.
+
+    Local settings boot recovery: READY (live=JSON_OBJECT, stage=NOT_FOUND)
+
+Both the authenticated local WS save and SoftRTC timezone save start
+blocked. Only this pair permits the existing checks and cooperative writer
+lease. FS_UNAVAILABLE, LIVE_REVIEW_REQUIRED and STAGE_REVIEW_REQUIRED
+keep both blocked for this boot. A second inspection cannot change the
+decision. An Unknown transaction still closes the runtime gate. READY
+cannot identify a previous commit. Remote administration stays disabled.
+
+### Input and compatibility
+
+- Reuse one 8192-byte ArduinoJson pool, released before normal loading.
+  Each file must be 1–4096 bytes. Check the root object, every remaining
+  byte (only space, tab, CR or LF), final position and size. Lookup, open,
+  read and allocation failures cannot grant write access.
+- JSON_OBJECT requires the same minimum as an opt-in WS save, a valid
+  device name and nonempty string weblogin and webpass. Three historical
+  templates (c099a48, eab77bd, 9af1612) have these fields. No MQTT
+  prefix or timezone is required. The check uses ArduinoJson's grammar
+  and does not validate every setting. The timezone writer repeats the
+  live check before preparing durable bytes.
+- Legacy web loading can use defaults for missing credentials or disable
+  authentication with empty fields. Such files still load as before, but
+  E1 blocks both transactional saves. The default build is unchanged.
+  globalVarsSync() still reads live independently. It returns on "failed",
+  but other malformed or oversized input can reach JSON helpers that
+  rebuild partial RAM data while adding id, ip and root. Blocking writes
+  does not guarantee usable runtime configuration.
+
+### LittleFS boundary
+
+Both Arduino exists() wrappers can hide errors. The opt-in backend checks
+the stage again immediately before exclusive creation. A failed open gives
+no ownership, so transaction cleanup cannot delete someone else's stage.
+
+- ESP8266 Arduino 3.0.2 (PlatformIO 4.0.1) uses lfs_stat on the mounted
+  global LittleFS implementation. Only LFS_ERR_NOENT means missing.
+  LFS_O_CREAT | LFS_O_EXCL avoids truncation. This depends on core
+  internals (FS::getImpl, LittleFSImpl::getFS and _mounted). Native writes
+  bypass the Arduino wrapper's optional timestamp attributes.
+- ESP32 Arduino 2.0.14 (PlatformIO 6.6.0) checks the mounted spiffs
+  partition and uses stat under /littlefs. Only ENOENT means missing.
+  Creation requests O_CREAT | O_EXCL. These are the current begin()
+  defaults. Recheck error mapping and exclusive creation on SDK or mount
+  changes. Neither adapter supplies cross-task locking or a commit journal.
+- The read-only guarantee begins **after** mounting. Mount policy is
+  unchanged. On ESP8266 LittleFSConfig defaults to auto-format on mount
+  failure. ESP32 begin() defaults to formatOnFail=false. Do not induce
+  mount failures or power cuts. Preserve backups and stop on any non-READY
+  result. Recovery and selection of a generation are outside E1.
+
+### Verification on ASUS
+
+System Python, default ASan/UBSan, 21/21 before E1 and 23/23 after.
+The new policy suite covers 33 cases. The backend suite compiles the real
+inspector and save functions with ArduinoJson 6.18.0 and an in-memory
+ESP8266 SDK stand-in. It checks boundaries, short reads, memory pressure,
+lookup and creation failures, preserved files, both writers and Unknown.
+It uses the local PlatformIO dependency or ARDUINOJSON_SRC pointing at
+ArduinoJson/src. Without that dependency the runner reports a skip.
+Requesting --case local_settings_backend explicitly requires the library.
+
+Both installed Xtensa compilers passed syntax-only checks of Main.cpp
+and RpcSettingsBackend.cpp with and without the two test flags. E1 has
+no linked firmware or hardware evidence yet. On backed-up test hardware
+use a local firmware-only upload. Check the single boot line, authenticated
+save, /info, heartbeat, identity after a normal reboot, heap minimum,
+largest block and watchdog. Verify SoftRTC separately.

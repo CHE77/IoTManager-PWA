@@ -14,7 +14,7 @@ CPP = (
     'rpc_key_proof', 'rpc_session_keys', 'rpc_mqtt_tls_policy',
     'rpc_device_info_refresh', 'rpc_settings_disk', 'rpc_local_save_policy',
     'rpc_rename_disk', 'local_settings_write_gate', 'local_settings_publication',
-    'local_settings_mode_policy',
+    'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys'}
@@ -28,6 +28,17 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     suites = args.case or list(CPP + PYTHON)
+    # Reuse the pinned firmware library without running PlatformIO or downloading.
+    deps = root / '.pio' / 'libdeps'
+    json_dirs = [deps / board / 'ArduinoJson' / 'src' for board in ('esp8266_4mb', 'esp32_4mb')]
+    if 'ARDUINOJSON_SRC' in os.environ:
+        json_dirs = [Path(os.environ['ARDUINOJSON_SRC'])]
+    json_src = next((d for d in json_dirs if (d / 'ArduinoJson.h').is_file()), None)
+    if not json_src and 'local_settings_backend' in suites:
+        if args.case or 'ARDUINOJSON_SRC' in os.environ:
+            parser.error('set ARDUINOJSON_SRC to ArduinoJson 6.18.0/src')
+        print('SKIP local_settings_backend: set ARDUINOJSON_SRC to ArduinoJson 6.18.0/src')
+        suites.remove('local_settings_backend')
     flags = ['-std=c++11', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
              '-I' + str(root / 'include')]
     if not args.no_sanitizers:
@@ -39,12 +50,16 @@ def main():
             try:
                 source = root / 'tests' / 'host'
                 if name in CPP:
-                    variants = (('default', []),
-                                ('transaction', ['-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1'])) \
-                        if name == 'local_settings_mode_policy' else (('', []),)
+                    variants = (('', []),)
+                    opt_in = '-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1'
+                    if name == 'local_settings_mode_policy':
+                        variants = (('default', []), ('transaction', [opt_in]))
+                    elif name == 'local_settings_backend':
+                        variants = (('', [opt_in, '-I' + str(source / 'settings_fakes'),
+                                          '-I' + str(json_src)]),)
                     for variant, extra_flags in variants:
                         out = str(Path(work) / (name + variant))
-                        cmd = [os.environ.get('CXX', 'g++'), *flags, *extra_flags,
+                        cmd = [os.environ.get('CXX', 'g++'), *extra_flags, *flags,
                                str(source / (name + '_test.cpp')), '-o', out]
                         if name in CRYPTO:
                             cmd += ['-lcrypto']

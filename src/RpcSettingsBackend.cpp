@@ -7,6 +7,8 @@
 #include <ArduinoJson.h>
 #include <utility>
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+#include "LocalSettingsBootRecovery.h"
+#include "LocalSettingsLittleFs.h"
 #if !USE_LITTLEFS || !defined(STANDARD_WEB_SERVER) || !defined(STANDARD_WEB_SOCKETS) || defined(ASYNC_WEB_SERVER) || defined(ASYNC_WEB_SOCKETS) || !((defined(ESP8266) && defined(esp8266_4mb)) || (defined(ESP32) && defined(esp32_4mb)))
 #error "Local transaction lab mode requires reviewed LittleFS and standard web profiles"
 #endif
@@ -62,6 +64,19 @@ bool fileMatches(const char* path, const uint8_t* data, size_t n) {
 }
 
 struct FixedPaths {
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    bool createdStage = false;
+    bool liveExists() { return local_fs::lookup(livePath) == local_fs::Presence::Regular; }
+    bool stageExists() { return local_fs::lookup(stagePath) != local_fs::Presence::Missing; }
+    bool stage(const uint8_t* data, size_t n) {
+        // commitSettings checks stageExists immediately before this exclusive open.
+        return local_fs::createStage(stagePath,data,n,createdStage);
+    }
+    void discardStage() {
+        // commitSettings also calls this on open failure. Never remove an orphan.
+        if (createdStage) FileFS.remove(stagePath);
+    }
+#else
     bool liveExists() { return FileFS.exists(livePath); }
     bool stageExists() { return FileFS.exists(stagePath); }
     bool stage(const uint8_t* data, size_t n) {
@@ -72,9 +87,10 @@ struct FixedPaths {
         f.close();
         return ok;
     }
+    void discardStage() { FileFS.remove(stagePath); }
+#endif
     bool stageMatches(const uint8_t* p,size_t n) { return fileMatches(stagePath,p,n); }
     bool liveMatches(const uint8_t* p,size_t n) { return fileMatches(livePath,p,n); }
-    void discardStage() { FileFS.remove(stagePath); }
     bool promote() { return FileFS.rename(stagePath,livePath); }
 };
 } // namespace
@@ -84,8 +100,86 @@ namespace {
 // Only the reviewed cooperative local save paths use this gate.
 // It is not a cross-task or cross-core lock.
 LocalSettingsWriteGate localSettingsGate;
+LocalSettingsBootRecovery localSettingsBootRecovery;
+
+// Do not rely on Stream::available() for EOF. A failed read before
+// the declared end must stay visible even if the parser stops early.
+struct SettingsReader {
+    fs::File& file;
+    size_t remaining;
+    bool failed;
+
+    int read() {
+        if (!remaining || failed) return -1;
+        const int c = file.read();
+        if (c < 0) failed = true;
+        else --remaining;
+        return c;
+    }
+};
+
+LocalSettingsSnapshot inspectSettingsSnapshot(const char* path, DynamicJsonDocument& doc) {
+    using Snapshot = LocalSettingsSnapshot;
+    const auto found = local_fs::lookup(path);
+    if (found == local_fs::Presence::Missing) return Snapshot::NotFound;
+    if (found != local_fs::Presence::Regular || doc.capacity() < documentCapacity)
+        return Snapshot::Unchecked;
+    auto f = FileFS.open(path,FILE_READ);
+    if (!f) return Snapshot::Unchecked;
+    const size_t n = f.size();
+    if (!n || n > maxSettings) {
+        f.close();
+        return Snapshot::Rejected;
+    }
+    doc.clear();
+    SettingsReader input{f,n,false};
+    const auto err = deserializeJson(doc,input);
+    bool object = !err && doc.is<JsonObject>();
+    while (object && input.remaining && !input.failed) {
+        const int c = input.read();
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') object = false;
+    }
+    const bool complete = !input.remaining && f.position() == n && f.size() == n;
+    f.close();
+    if (input.failed || doc.overflowed() || err == DeserializationError::NoMemory)
+        return Snapshot::Unchecked;
+    if (!object) return Snapshot::Rejected;
+    if (!complete) return Snapshot::Unchecked;
+
+    // Same minimum as an authenticated opt-in save. Do not infer credentials
+    // from the legacy loader's defaults or require MQTT or timezone fields.
+    const char* name = doc["name"].as<const char*>();
+    if (!name || !validDeviceName(name,strlen(name)) ||
+        localSaveCredentialError(doc["weblogin"].as<const char*>(),
+                                 doc["webpass"].as<const char*>()))
+        return Snapshot::Rejected;
+    return Snapshot::JsonObject;
+}
+
+const char* snapshotStatus(LocalSettingsSnapshot state) {
+    switch (state) {
+        case LocalSettingsSnapshot::NotFound: return "NOT_FOUND";
+        case LocalSettingsSnapshot::JsonObject: return "JSON_OBJECT";
+        case LocalSettingsSnapshot::Rejected: return "REJECTED";
+        case LocalSettingsSnapshot::Unchecked: return "UNCHECKED";
+    }
+    return "UNCHECKED";
+}
+
+const char* recoveryStatus(LocalSettingsRecovery state) {
+    switch (state) {
+        case LocalSettingsRecovery::Ready: return "READY";
+        case LocalSettingsRecovery::FilesystemUnavailable: return "FS_UNAVAILABLE";
+        case LocalSettingsRecovery::LiveReviewRequired: return "LIVE_REVIEW_REQUIRED";
+        case LocalSettingsRecovery::StageReviewRequired: return "STAGE_REVIEW_REQUIRED";
+        case LocalSettingsRecovery::NotChecked: return "NOT_CHECKED";
+    }
+    return "NOT_CHECKED";
+}
 
 const char* localWriterUnavailableReason() {
+    if (!localSettingsBootRecovery.writesAllowed())
+        return "BOOT_RECOVERY_REVIEW_REQUIRED";
     return localSettingsGate.recoveryRequired() ? "OUTCOME_UNKNOWN_REBOOT_REQUIRED" :
                                                   "SETTINGS_WRITER_BUSY";
 }
@@ -132,7 +226,7 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
     // Keep unrelated persisted data and runtime-only fields separately.
     // Reuse one bounded JSON allocation; neither snapshot is changed in place.
     DynamicJsonDocument doc(documentCapacity);
-    if (!loadSettings(doc)) return false;
+    if (inspectSettingsSnapshot(livePath,doc) != LocalSettingsSnapshot::JsonObject) return false;
     doc["timezone"] = timezone;
     if (!serializeLocalSettings(doc,durable)) return false;
     doc.clear();
@@ -144,8 +238,28 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 }
 } // namespace
 
+void inspectLocalSettingsRecoveryAtBoot(bool mounted) {
+    if (localSettingsBootRecovery.checked()) return;
+    LocalSettingsSnapshot live = LocalSettingsSnapshot::Unchecked;
+    LocalSettingsSnapshot stage = LocalSettingsSnapshot::Unchecked;
+    if (mounted) {
+        // The single bounded document is released before loading live settings.
+        DynamicJsonDocument doc(documentCapacity);
+        live = inspectSettingsSnapshot(livePath,doc);
+        stage = inspectSettingsSnapshot(stagePath,doc);
+    }
+    localSettingsBootRecovery.observe(mounted,live,stage);
+    Serial.print(F("Local settings boot recovery: "));
+    Serial.print(recoveryStatus(localSettingsBootRecovery.state()));
+    Serial.print(F(" (live="));
+    Serial.print(snapshotStatus(live));
+    Serial.print(F(", stage="));
+    Serial.print(snapshotStatus(stage));
+    Serial.println(F(")"));
+}
+
 SettingsCommit saveLocalSettingsTransaction(const uint8_t* bytes,size_t length,const char*& reason) {
-    if (!localSettingsGate.available()) {
+    if (!localSettingsBootRecovery.writesAllowed() || !localSettingsGate.available()) {
         reason = localWriterUnavailableReason();
         return SettingsCommit::NotCommitted;
     }
@@ -190,6 +304,10 @@ SettingsCommit saveLocalTimezoneTransaction(int timezone,const char*& reason) {
     // It is not an RPC or a general-purpose settings mutation interface.
     reason = "INVALID_TIMEZONE";
     if (timezone < -12 || timezone > 14) return SettingsCommit::NotCommitted;
+    if (!localSettingsBootRecovery.writesAllowed()) {
+        reason = localWriterUnavailableReason();
+        return SettingsCommit::NotCommitted;
+    }
     LocalSettingsWriteGate::Lease lease(localSettingsGate);
     if (!lease.acquired()) {
         reason = localWriterUnavailableReason();

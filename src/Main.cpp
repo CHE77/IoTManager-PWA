@@ -2,6 +2,7 @@
 #include "Main.h"
 #include "RpcStorageDiagnostic.h"
 #include "RpcLocalEnrollment.h"
+#include "RpcSettingsBackend.h"
 #ifndef IOTM_RPC_CRYPTO_SELFTEST
 #define IOTM_RPC_CRYPTO_SELFTEST 0
 #endif
@@ -130,7 +131,11 @@ void setup() {
     // myNotAsyncActions = new NotAsync(do_LAST);
 
     // инициализация файловой системы
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    const bool settingsFsMounted = fileSystemInit();
+#else
     fileSystemInit();
+#endif
     Serial.println(F("------------------------"));
     Serial.println("FIRMWARE NAME     " + String(FIRMWARE_NAME));
     Serial.println("FIRMWARE VERSION  " + String(FIRMWARE_VERSION));
@@ -159,6 +164,9 @@ void setup() {
     iotm_rpc_selftest::run();
 #endif
 
+#if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
+    iotm_rpc::inspectLocalSettingsRecoveryAtBoot(settingsFsMounted);
+#endif
     // синхронизация глобальных переменных с flash
     globalVarsSync();
 
