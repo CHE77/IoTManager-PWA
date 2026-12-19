@@ -45,11 +45,28 @@ struct ReadGrant {
     bool settingsSafe = false;
 };
 
+// Evidence from a trusted local owner interface, never from the remote peer.
+// Invalidate the login generation on logout, credential changes or reconnect.
+struct LocalOwner {
+    uint64_t device = 0;
+    uint64_t login = 0;
+    bool verifiedLocalOwner = false;
+};
+
+// Local-only prompt for ReadSettingsSafe. Not a bearer credential or wire type.
+struct ReadConsent {
+    ReadBinding binding;
+    uint64_t ownerLogin = 0;
+    uint64_t grantRevision = 0;
+    ReadRole role = ReadRole::None;
+    uint32_t durationMs = 0;
+};
+
 struct ReadState {
     ReadBinding binding;
     ReadGrant grant;
+    LocalOwner owner;
     uint64_t nowMs = 0;
-    bool localOptIn = false;
     bool deviceTlsVerified = false;
     bool clientWssVerified = false;
     bool authenticatedPrivateSession = false;
@@ -79,7 +96,9 @@ public:
     explicit SettingsReadSession(ReadAuthority& authority) : authority_(authority) {}
     SettingsReadSession(const SettingsReadSession&) = delete;
     SettingsReadSession& operator=(const SettingsReadSession&) = delete;
-    Result open(uint32_t durationMs);
+    // Local adapter only. The deadline starts before displaying the prompt.
+    Result prepare(uint32_t durationMs, ReadConsent& prompt);
+    Result approve(const ReadConsent& displayed);
     void close();
     Result checkBinding(const ReadBinding& binding);
     Result read(const ReadRequest& request, SettingsSafe& output);
@@ -88,9 +107,8 @@ private:
     Result recheck(const ReadState& state);
     ReadAuthority& authority_;
     SessionLease lease_;
-    ReadBinding binding_;
-    uint64_t grantRevision_ = 0;
-    ReadRole role_ = ReadRole::None;
+    ReadConsent consent_;
+    bool approved_ = false;
 };
 
 } // namespace iotm_rpc

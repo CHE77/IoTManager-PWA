@@ -72,7 +72,7 @@ int main() {
         assert(peer.connect("fixture"));
         ++f.authority.state.binding.session;
         f.target.binding = f.material.binding = f.authority.state.binding;
-        assert(f.session.open(1000) == Result::Allow);
+        assert(approveRead(f.session,1000) == Result::Allow);
         bool called = false;
         peer.setCallback([&](char* name,uint8_t* data,unsigned n) {
             called = true;
@@ -148,7 +148,7 @@ int main() {
     assert(mqtt.setBufferSize(166));
     assert(!settings_channel::streamReply(mqtt,boundary) && wire.sent.empty());
     assert(mqtt.setBufferSize(256));
-    assert(session.open(1000) == Result::Allow);
+    assert(approveRead(session,1000) == Result::Allow);
     assert(adapter.takeDelivery(topic.c_str(),message.size()) == Delivery::Unknown);
     wire.input = {MQTTPINGRESP,0};
     wire.publish(1,topic,message);
@@ -177,9 +177,9 @@ int main() {
     observed = false;
     assert(mqtt.loop() && delivery == Delivery::Unknown && result == Result::Expired);
     observed = true;
-    assert(session.open(1000) == Result::Replay);
+    assert(approveRead(session,1000) == Result::Replay);
     request.binding.session = ++authority.state.binding.session;
-    assert(session.open(1000) == Result::Allow);
+    assert(approveRead(session,1000) == Result::Allow);
     wire.publish(0,"fixture/classic","HELLO");
     assert(adapter.poll() && delivery == Delivery::NonRetained);
     const auto count = callbacks;

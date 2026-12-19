@@ -1,6 +1,7 @@
 // G4 through the E2 settings projection, with a synthetic authenticated peer.
 #include "../../src/RpcSettingsBackend.cpp"
 #include "RpcSettingsProtocol.h"
+#include "read_consent_fixture.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -11,10 +12,12 @@ namespace {
 struct Authority : ReadAuthority {
     ReadState state;
     Authority() {
-        state.localOptIn = state.deviceTlsVerified = state.clientWssVerified = true;
+        state.deviceTlsVerified = state.clientWssVerified = true;
         state.authenticatedPrivateSession = state.cleanSession = true;
         state.brokerRejectsRetainedRequests = true;
-        state.binding.device = state.grant.device = 1;
+        state.owner.login = 7;
+        state.owner.verifiedLocalOwner = true;
+        state.owner.device = state.binding.device = state.grant.device = 1;
         state.binding.principal = state.grant.principal = 2;
         state.binding.connection = 3;
         state.binding.session = 4;
@@ -42,7 +45,7 @@ int main() {
     assert(recoverLocalSettingsAtBoot(true));
     Authority authority;
     SettingsReadSession session(authority);
-    assert(session.open(1000) == Result::Allow);
+    assert(approveRead(session,1000) == Result::Allow);
     protocol::Target target;
     target.root = "/Lab/Board-1";
     target.principal = "reader_1";

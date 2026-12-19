@@ -1,5 +1,6 @@
 // G2 through the real E2 backend. No broker, network, or device credentials.
 #include "../../src/RpcSettingsBackend.cpp"
+#include "read_consent_fixture.h"
 #include <cassert>
 #include <cstdio>
 #include <type_traits>
@@ -10,10 +11,12 @@ static_assert(!std::is_copy_constructible<SettingsReadSession>::value, "single r
 namespace {
 ReadState permitted() {
     ReadState s;
-    s.localOptIn = s.deviceTlsVerified = s.clientWssVerified = true;
+    s.deviceTlsVerified = s.clientWssVerified = true;
     s.authenticatedPrivateSession = true;
     s.cleanSession = s.brokerRejectsRetainedRequests = true;
-    s.binding.device = s.grant.device = 101;
+    s.owner.login = 7;
+    s.owner.verifiedLocalOwner = true;
+    s.owner.device = s.binding.device = s.grant.device = 101;
     s.binding.principal = s.grant.principal = 202;
     s.binding.connection = 303;
     s.binding.session = 404;
@@ -75,13 +78,13 @@ void checkAdmission() {
     auto& s = f.authority.state;
     f.check(Result::Expired);
     s = ReadState{};
-    assert(f.session.open(100) == Result::Disabled);
-    for (auto field : {&ReadState::localOptIn,&ReadState::deviceTlsVerified,
+    assert(approveRead(f.session,100) == Result::Disabled);
+    for (auto field : {&ReadState::deviceTlsVerified,
                        &ReadState::clientWssVerified,&ReadState::authenticatedPrivateSession,
                        &ReadState::cleanSession,&ReadState::brokerRejectsRetainedRequests}) {
         s = permitted();
         s.*field = false;
-        assert(f.session.open(100) == (s.localOptIn ? Result::Unauthorized : Result::Disabled));
+        assert(approveRead(f.session,100) == Result::Unauthorized);
     }
     for (auto field : {&ReadBinding::device,&ReadBinding::principal,
                        &ReadBinding::connection,&ReadBinding::session}) {
@@ -89,37 +92,98 @@ void checkAdmission() {
         s.binding.*field = 0;
         if (!s.binding.device) s.grant.device = 0;
         if (!s.binding.principal) s.grant.principal = 0;
-        assert(f.session.open(100) == Result::Unauthorized);
+        assert(approveRead(f.session,100) == Result::Unauthorized);
     }
     for (auto field : {&ReadGrant::device,&ReadGrant::principal,&ReadGrant::revision}) {
         s = permitted();
         s.grant.*field = 0;
-        assert(f.session.open(100) == Result::Unauthorized);
+        assert(approveRead(f.session,100) == Result::Unauthorized);
     }
     for (auto role : {ReadRole::None,static_cast<ReadRole>(99)}) {
         s = permitted();
         s.grant.role = role;
-        assert(f.session.open(100) == Result::Unauthorized);
+        assert(approveRead(f.session,100) == Result::Unauthorized);
     }
     for (auto role : {ReadRole::Viewer,ReadRole::Operator,ReadRole::Admin}) {
         s = permitted();
         s.grant.role = role;
         s.grant.settingsSafe = false;
-        assert(f.session.open(100) == Result::Unauthorized);
+        assert(approveRead(f.session,100) == Result::Unauthorized);
         s.grant.settingsSafe = true;
         Fixture allowed;
         allowed.authority.state = s;
-        assert(allowed.session.open(100) == Result::Allow);
+        assert(approveRead(allowed.session,100) == Result::Allow);
         allowed.check(Result::Allow,true);
     }
-    assert(f.session.open(0) == Result::InvalidRequest);
-    assert(f.session.open(60001) == Result::InvalidRequest);
+    assert(approveRead(f.session,0) == Result::InvalidRequest);
+    assert(approveRead(f.session,60001) == Result::InvalidRequest);
+    f.check(Result::Expired);
+}
+
+void checkConsent() {
+    Fixture f;
+    ReadConsent prompt;
+    auto& s = f.authority.state;
+    assert(f.session.approve(prompt) == Result::Expired);
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    assert(prompt.binding.matches(s.binding) && prompt.ownerLogin == s.owner.login);
+    assert(prompt.grantRevision == s.grant.revision && prompt.role == ReadRole::Viewer);
+    assert(prompt.durationMs == 100);
+    assert(f.session.checkBinding(s.binding) == Result::Disabled);
+    f.check(Result::Disabled);
+    s.nowMs += 99;
+    assert(f.session.approve(prompt) == Result::Allow);
+    assert(f.session.approve(prompt) == Result::Replay);
+    assert(f.session.prepare(60000,prompt) == Result::Replay);
+    assert(!prompt.binding.session && !prompt.durationMs);
+    f.check(Result::Allow,true);
+    ++s.nowMs;
+    f.check(Result::Expired);
+    assert(f.session.prepare(100,prompt) == Result::Replay);
+    ++s.binding.session;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    f.session.close(); // denial
+    assert(f.session.approve(prompt) == Result::Expired);
+    assert(f.session.prepare(100,prompt) == Result::Replay);
+    ++s.binding.session;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    s.nowMs += 100;
+    assert(f.session.approve(prompt) == Result::Expired);
+    ++s.binding.session;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    --s.nowMs;
+    assert(f.session.approve(prompt) == Result::Expired);
+    ++s.binding.session;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    ++s.owner.login;
+    assert(f.session.approve(prompt) == Result::Unauthorized);
+    ++s.binding.session;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    ++s.grant.revision;
+    assert(f.session.approve(prompt) == Result::Unauthorized);
+    ++s.binding.session;
+    s.owner.login = 0;
+    assert(f.session.prepare(100,prompt) == Result::Disabled);
+    ++s.owner.login;
+    ++s.owner.device;
+    assert(f.session.prepare(100,prompt) == Result::Unauthorized);
+    f.check(Result::Expired);
+}
+
+void alteredPrompt(void (*change)(ReadConsent&)) {
+    Fixture f;
+    ReadConsent prompt;
+    assert(f.session.prepare(100,prompt) == Result::Allow);
+    auto altered = prompt;
+    change(altered);
+    assert(f.session.approve(altered) == Result::Unauthorized);
+    assert(f.session.approve(prompt) == Result::Expired);
     f.check(Result::Expired);
 }
 
 void checkRequests() {
     Fixture f;
-    assert(f.session.open(60000) == Result::Allow);
+    assert(approveRead(f.session,60000) == Result::Allow);
     const auto good = f.request;
     for (auto field : {&ReadBinding::device,&ReadBinding::principal,
                        &ReadBinding::connection,&ReadBinding::session}) {
@@ -152,11 +216,11 @@ void checkRequests() {
     f.check(Result::Replay);
     f.session.close();
     f.check(Result::Expired);
-    assert(f.session.open(100) == Result::Replay);
+    assert(approveRead(f.session,100) == Result::Replay);
     --f.authority.state.binding.session;
-    assert(f.session.open(100) == Result::Replay);
+    assert(approveRead(f.session,100) == Result::Replay);
     f.authority.state.binding.session += 2;
-    assert(f.session.open(100) == Result::Allow);
+    assert(approveRead(f.session,100) == Result::Allow);
     f.check(Result::Unauthorized);
     f.request.binding = f.authority.state.binding;
     f.request.sequence = 1;
@@ -166,7 +230,7 @@ void checkRequests() {
 void checkRevocation(void (*change)(ReadState&),Result expected) {
     for (bool during : {false,true}) {
         Fixture f;
-        assert(f.session.open(100) == Result::Allow);
+        assert(approveRead(f.session,100) == Result::Allow);
         auto& a = f.authority;
         a.after = a.state;
         change(a.after);
@@ -176,7 +240,7 @@ void checkRevocation(void (*change)(ReadState&),Result expected) {
         a.state = permitted();
         ++f.request.sequence;
         f.check(Result::Expired);
-        assert(f.session.open(100) == Result::Replay);
+        assert(approveRead(f.session,100) == Result::Replay);
     }
 }
 }
@@ -187,8 +251,20 @@ int main() {
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
     checkAdmission();
+    checkConsent();
+    alteredPrompt([](ReadConsent& p){ ++p.binding.device; });
+    alteredPrompt([](ReadConsent& p){ ++p.binding.principal; });
+    alteredPrompt([](ReadConsent& p){ ++p.binding.connection; });
+    alteredPrompt([](ReadConsent& p){ ++p.binding.session; });
+    alteredPrompt([](ReadConsent& p){ ++p.ownerLogin; });
+    alteredPrompt([](ReadConsent& p){ ++p.grantRevision; });
+    alteredPrompt([](ReadConsent& p){ p.role = ReadRole::Admin; });
+    alteredPrompt([](ReadConsent& p){ ++p.durationMs; });
     checkRequests();
-    checkRevocation([](ReadState& s){ s.localOptIn = false; },Result::Disabled);
+    checkRevocation([](ReadState& s){ s.owner.login = 0; },Result::Disabled);
+    checkRevocation([](ReadState& s){ ++s.owner.login; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ ++s.owner.device; },Result::Unauthorized);
+    checkRevocation([](ReadState& s){ s.owner.verifiedLocalOwner = false; },Result::Disabled);
     checkRevocation([](ReadState& s){ s.deviceTlsVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.clientWssVerified = false; },Result::Unauthorized);
     checkRevocation([](ReadState& s){ s.authenticatedPrivateSession = false; },Result::Unauthorized);

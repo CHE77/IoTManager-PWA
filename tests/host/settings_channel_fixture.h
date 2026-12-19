@@ -1,6 +1,7 @@
 #pragma once
 // Shared synthetic authority and host crypto for G5 and the isolated MQTT lab.
 #include "RpcSettingsChannel.h"
+#include "read_consent_fixture.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <cassert>
@@ -34,10 +35,12 @@ struct Authority : ReadAuthority {
     ReadState state;
     unsigned samples = 0, revokeAt = 0;
     Authority() {
-        state.localOptIn = state.deviceTlsVerified = state.clientWssVerified = true;
+        state.deviceTlsVerified = state.clientWssVerified = true;
         state.authenticatedPrivateSession = state.cleanSession = true;
         state.brokerRejectsRetainedRequests = true;
-        state.binding.device = state.grant.device = 1;
+        state.owner.login = 7;
+        state.owner.verifiedLocalOwner = true;
+        state.owner.device = state.binding.device = state.grant.device = 1;
         state.binding.principal = state.grant.principal = 2;
         state.binding.connection = 3;
         state.binding.session = 4;
@@ -46,7 +49,7 @@ struct Authority : ReadAuthority {
         state.grant.settingsSafe = true;
     }
     ReadState current() override {
-        if (++samples == revokeAt) state.localOptIn = false;
+        if (++samples == revokeAt) state.owner.verifiedLocalOwner = false;
         return state;
     }
 };
@@ -72,7 +75,7 @@ struct ChannelFixture {
         for (unsigned i=0; i<32; ++i) { master[i]=i; transcript[i]=32+i; }
         assert(session_keys::derive(mac,master,transcript,material.keys));
         for (unsigned i=0; i<8; ++i) material.context[i]=i;
-        assert(session.open(1000) == Result::Allow);
+        assert(approveRead(session,1000) == Result::Allow);
         frame.delivery = Delivery::NonRetained;
         frame.topic = "/Lab/Board-1/rpc/v1/reader_1/settingsSafe/get";
         frame.topicSize = strlen(frame.topic);

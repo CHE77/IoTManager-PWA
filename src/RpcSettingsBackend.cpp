@@ -420,13 +420,14 @@ static Result readSettingsSafe(const Context& evidence, Delivery delivery, Sessi
 }
 
 static Result checkReadState(const ReadState& state) {
-    if (!state.localOptIn) return Result::Disabled;
+    if (!state.owner.verifiedLocalOwner || !state.owner.login) return Result::Disabled;
     const auto& grant = state.grant;
     const auto& bound = state.binding;
     if (!state.cleanSession || !state.brokerRejectsRetainedRequests ||
         !state.deviceTlsVerified || !state.clientWssVerified ||
         !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
-        !bound.device || !bound.principal || grant.device != bound.device ||
+        !bound.device || !bound.principal || state.owner.device != bound.device ||
+        grant.device != bound.device ||
         grant.principal != bound.principal || !grant.revision || !grant.settingsSafe)
         return Result::Unauthorized;
     switch (grant.role) {
@@ -440,29 +441,59 @@ static Result checkReadState(const ReadState& state) {
 void SettingsReadSession::close() {
     lease_.close();
     // Keep the last generation so reopening cannot reset its sequence window.
-    grantRevision_ = 0;
-    role_ = ReadRole::None;
+    approved_ = false;
+    const auto generation = consent_.binding.session;
+    consent_ = ReadConsent{};
+    consent_.binding.session = generation;
 }
 
-Result SettingsReadSession::open(uint32_t durationMs) {
-    close();
+Result SettingsReadSession::prepare(uint32_t durationMs, ReadConsent& prompt) {
+    prompt = ReadConsent{};
     const auto state = authority_.current();
     const auto allowed = checkReadState(state);
-    if (allowed != Result::Allow) return allowed;
-    if (state.binding.session <= binding_.session) return Result::Replay;
+    if (allowed != Result::Allow) {
+        close();
+        return allowed;
+    }
+    if (state.binding.session <= consent_.binding.session) {
+        recheck(state);
+        return Result::Replay;
+    }
+    close();
     if (!lease_.open(state.nowMs,durationMs)) return Result::InvalidRequest;
-    binding_ = state.binding;
-    grantRevision_ = state.grant.revision;
-    role_ = state.grant.role;
+    consent_.binding = state.binding;
+    consent_.ownerLogin = state.owner.login;
+    consent_.grantRevision = state.grant.revision;
+    consent_.role = state.grant.role;
+    consent_.durationMs = durationMs;
+    prompt = consent_;
+    return Result::Allow;
+}
+
+Result SettingsReadSession::approve(const ReadConsent& displayed) {
+    const auto status = recheck(authority_.current());
+    if (status != Result::Allow) return status;
+    if (approved_) return Result::Replay;
+    if (!consent_.binding.matches(displayed.binding) ||
+        consent_.ownerLogin != displayed.ownerLogin ||
+        consent_.grantRevision != displayed.grantRevision ||
+        consent_.role != displayed.role || consent_.durationMs != displayed.durationMs) {
+        close();
+        return Result::Unauthorized;
+    }
+    approved_ = true;
     return Result::Allow;
 }
 
 Result SettingsReadSession::recheck(const ReadState& state) {
-    if (lease_.checkTime(state.nowMs) != SessionLease::Result::Accepted)
+    if (lease_.checkTime(state.nowMs) != SessionLease::Result::Accepted) {
+        close();
         return Result::Expired;
+    }
     Result result = checkReadState(state);
-    if (result == Result::Allow && (!binding_.matches(state.binding) ||
-        grantRevision_ != state.grant.revision || role_ != state.grant.role))
+    if (result == Result::Allow && (!consent_.binding.matches(state.binding) ||
+        consent_.ownerLogin != state.owner.login ||
+        consent_.grantRevision != state.grant.revision || consent_.role != state.grant.role))
         result = Result::Unauthorized;
     if (result != Result::Allow) close();
     return result;
@@ -471,7 +502,8 @@ Result SettingsReadSession::recheck(const ReadState& state) {
 Result SettingsReadSession::checkBinding(const ReadBinding& binding) {
     const Result status = recheck(authority_.current());
     if (status != Result::Allow) return status;
-    return binding_.matches(binding) ? Result::Allow : Result::Unauthorized;
+    if (!approved_) return Result::Disabled;
+    return consent_.binding.matches(binding) ? Result::Allow : Result::Unauthorized;
 }
 
 Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& output) {
@@ -479,11 +511,12 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     const auto state = authority_.current();
     const Result current = recheck(state);
     if (current != Result::Allow) return current;
-    if (!binding_.matches(request.binding)) return Result::Unauthorized;
+    if (!approved_) return Result::Disabled;
+    if (!consent_.binding.matches(request.binding)) return Result::Unauthorized;
     if (request.operation != Operation::ReadSettingsSafe) return Result::Unsupported;
 
     Context evidence;
-    evidence.localOptIn = state.localOptIn;
+    evidence.localOptIn = approved_;
     evidence.authenticated = state.authenticatedPrivateSession;
     evidence.privateChannel = state.deviceTlsVerified && state.clientWssVerified;
     evidence.deviceAndPrincipalBound = true; // checked against session and ACL above

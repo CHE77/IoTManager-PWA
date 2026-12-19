@@ -26,6 +26,12 @@ struct Material {
     }
 };
 
+// Called synchronously by the local owner on denial, logout or revocation.
+inline void revoke(SettingsReadSession& session, Material& material) {
+    session.close();
+    material.clear();
+}
+
 struct Frame {
     Delivery delivery = Delivery::Unknown;
     const char* topic = nullptr;

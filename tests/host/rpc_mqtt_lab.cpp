@@ -77,11 +77,17 @@ int main(int argc,char** argv) {
     });
     assert(mqtt.getBufferSize() == 256 && mqtt.connect("fixture-device"));
     assert(mqtt.subscribe(topic.c_str(),0) && adapter.poll()); // SUBACK
-    assert(session.open(60000) == Result::Allow);
+    ReadConsent prompt;
+    assert(session.prepare(60000,prompt) == Result::Allow);
+    assert(session.checkBinding(target.binding) == Result::Disabled);
+    assert(session.approve(prompt) == Result::Allow); // simulated local owner
     std::fprintf(stderr,"READY\n");
     for (unsigned i=0;i<2;i++) assert(adapter.poll() && count == i+1);
     assert(mqtt.getBufferSize() == 256);
+    sc::revoke(session,material);
+    assert(session.checkBinding(target.binding) == Result::Expired);
+    assert(!session_keys::nonzero(material.keys.clientToDevice));
+    assert(!session_keys::nonzero(material.keys.deviceToClient));
     mqtt.disconnect();
     assert(session.checkBinding(target.binding) == Result::Expired);
-    material.clear();
 }

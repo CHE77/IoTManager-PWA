@@ -44,9 +44,10 @@ int main() {
     revoked.check(Result::Disabled,true);
     revoked.check(Result::Expired);
     ChannelFixture closed;
-    closed.session.close();
-    closed.check(Result::Expired);
-    closed.material.clear();
+    sc::revoke(closed.session,closed.material);
+    assert(closed.session.checkBinding(closed.target.binding) == Result::Expired);
+    assert(!closed.material.binding.session);
+    for (auto byte : closed.material.context) assert(!byte);
     assert(!session_keys::nonzero(closed.material.keys.clientToDevice));
     assert(!session_keys::nonzero(closed.material.keys.deviceToClient));
     closed.check(Result::Unauthorized);

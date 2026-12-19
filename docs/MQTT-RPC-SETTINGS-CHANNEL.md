@@ -98,3 +98,27 @@ This lab simulates authority, consent and session establishment. It does
 not validate production broker policy, browser certificate selection,
 on-device TLS, provisioning or physical resource limits. No production
 subscription or new capability is enabled.
+
+## G8 local consent boundary
+
+Only a trusted device-local owner adapter may call prepare and approve.
+An ordinary web login, a remote role or a key proof alone cannot supply
+LocalOwner. No production adapter is connected. The host fixture simulates
+the owner separately on every connection.
+
+Use one serialized SettingsReadSession for the device lifetime. Prepare
+checks the current owner, transport and read grant, reserves a strictly
+new authentication generation and starts the lease (1 to 60000 ms).
+Show the exact controller and principal, read-only name and time zone,
+and remaining time. Keep the returned prompt local and immutable. Reads
+stay blocked until a deliberate local action approves that same prompt.
+The owner login generation, ACL revision, role and binding must still
+match. Approval cannot renew the lease. A new login or reconnect requires
+a fresh session and decision. Never persist or restore approval.
+
+Call settings_channel::revoke on denial, logout, expiry, credential
+change or disconnect to close the lease and wipe both directional keys
+and context. The owner must also handle idle expiry. Request checks
+invalidate stale grants even during snapshot creation or sealing. They
+cannot erase caller-owned material or recall already delivered data.
+The browser demo simulates the same decisions without a network path.
