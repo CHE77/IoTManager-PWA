@@ -17,12 +17,12 @@ CPP = (
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
     'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
-    'rpc_settings_channel', 'rpc_settings_selftest',
+    'rpc_settings_channel', 'rpc_settings_selftest', 'rpc_rename_lab',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
                'rpc_mqtt_delivery', 'rpc_settings_protocol', 'rpc_settings_channel',
-               'rpc_settings_selftest')
+               'rpc_settings_selftest', 'rpc_rename_lab')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
           'local_settings_littlefs', *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
@@ -134,7 +134,11 @@ def main():
                         if name in CRYPTO:
                             cmd += ['-lcrypto']
                         subprocess.run(cmd, check=True, timeout=120)
-                        subprocess.run([out], check=True, timeout=30)
+                        if name == 'rpc_rename_lab':
+                            (Path(work) / 'rename-test-only').touch()
+                            subprocess.run([out], cwd=work, check=True, timeout=30)
+                        else:
+                            subprocess.run([out], check=True, timeout=30)
                 else:
                     subprocess.run([sys.executable, str(source / (name + '_test.py'))],
                                    check=True, timeout=30)

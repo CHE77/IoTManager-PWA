@@ -6,6 +6,7 @@
 #include "../../src/RpcSettingsBackend.cpp"
 #include "settings_channel_fixture.h"
 #include "RpcMqttDelivery.h"
+#include "rename_lab.h"
 
 namespace {
 // G10 uses real elapsed time even while no requests arrive.
@@ -19,6 +20,38 @@ struct LabAuthority : Authority {
         return Authority::current();
     }
 };
+
+bool controlBytes(uint8_t* p,size_t size) {
+    while (size) {
+        const auto n = ::read(3,p,size);
+        if (n <= 0) return false;
+        p += n;
+        size -= n;
+    }
+    return true;
+}
+
+// Local lab owner only. The remote reader stays a viewer. No MQTT write route.
+bool localName(char action,rename_lab::Editor& editor,SettingsReadSession& session,
+               const ReadBinding& binding) {
+    uint8_t length = 0, data[132];
+    if (!controlBytes(&length,1) || length > sizeof(data) || !controlBytes(data,length))
+        return false;
+    if (session.checkBinding(binding) != Result::Allow) return true;
+    rename_lab::Reply reply("INVALID");
+    const auto bytes = reinterpret_cast<const char*>(data);
+    if (action == 'S' && !length) reply = editor.execute('S');
+    if (action == 'Q' && length == 32) reply = editor.execute('Q',std::string(bytes,32));
+    if (action == 'W' && length > 36) {
+        uint32_t base = 0;
+        for (int i=0; i<4; ++i) base = (base << 8) | data[i];
+        reply = editor.execute('W',std::string(bytes+4,32),base,std::string(bytes+36,length-36));
+    }
+    // Dedicated response pipe. No settings, names or receipts in logs.
+    std::string output = std::string(reply.result)+" "+std::to_string(reply.revision)+" "+
+        reply.name+"\n";
+    return ::write(4,output.data(),output.size()) == static_cast<ssize_t>(output.size());
+}
 
 struct Pipe : Client {
     bool online = false;
@@ -61,7 +94,8 @@ int main(int argc,char** argv) {
     for (unsigned i=0;i<96;i++) escaped += "\\\"";
     disk.live.bytes = R"({"name":")" + escaped +
         R"(","timezone":-12,"weblogin":"u","webpass":"dummy"})";
-    if (live) disk.live.bytes = R"({"name":"Теплица","timezone":2,"weblogin":"u","webpass":"dummy"})";
+    rename_lab::Editor editor;
+    if (live && !editor.boot()) return 7;
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
 
@@ -124,6 +158,10 @@ int main(int argc,char** argv) {
             if (events[0].revents) {
                 char action;
                 if (::read(3,&action,1) != 1) return 5;
+                if (approved && (action == 'S' || action == 'W' || action == 'Q')) {
+                    if (!localName(action,editor,session,target.binding)) return 8;
+                    continue;
+                }
                 if (action == 'L') {
                     authority.owner.login = OwnerLogin{};
                     session.tick();

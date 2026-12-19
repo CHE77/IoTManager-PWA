@@ -233,3 +233,35 @@ fragmentation over time or normal loop latency. SKIP_MEMORY and any
 other non-PASS status need investigation. Startup continues normally.
 For a combined hardware checkpoint record only the G12 lines, E2 status,
 fresh heartbeat heap and uptime. Keep credentials and raw logs private.
+
+## H2/H3 local owner rename on the host
+
+Use the G11 live launcher with the matching Extended client. Only the
+local owner page can request a name change during an active grant. The
+reader remains a viewer. The decision pipe carries S (current name and
+writer generation), W (conditional rename) or Q (receipt lookup) with a
+one-byte length. A separate pipe returns status, generation and current
+name. No new MQTT command or board API is enabled.
+
+The launcher seeds a synthetic document inside its temporary directory.
+The host locks that directory for the device process lifetime. Inside the
+local settings writer lease, compare the durable generation and active
+digest before editing only settings.name. A return to an earlier name
+still advances the generation. Never wrap the generation. The E2 journal
+commits the document, generation and last eight operation receipts as a
+single unit. Publish to the host reader only after verified readback.
+This envelope is private to the host lab. Board files keep their schema.
+
+After an ambiguous commit the editor stops. Start a new device session
+to run E2 recovery and look up the operation. A receipt confirms the
+earlier write even if another write has since changed the current name.
+Missing receipts are inconclusive. A stale generation still prevents
+reapplying a command after receipt eviction. Stopping the launcher
+discards all lab data.
+
+Run tools/run_rpc_host_tests.py --case rpc_rename_lab for competing
+writers, stale generations, duplicate requests, bounded history and
+simulated interruptions before the decision, after the decision and
+after installation. These process tests do not measure flash behavior
+or device resource limits. The G11 --check-live run also verifies the
+updated name through the existing reader and checks a new session.

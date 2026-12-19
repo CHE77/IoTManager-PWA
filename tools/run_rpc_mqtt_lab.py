@@ -91,6 +91,12 @@ def main():
     broker = shutil.which('mosquitto') or '/usr/sbin/mosquitto'
     with tempfile.TemporaryDirectory(prefix='iotm-g6-') as tmp:
         work = Path(tmp)
+        if live:
+            # H2/H3 storage lives only for the lifetime of this isolated broker.
+            (work / 'rename.live').write_text(
+                '{"revision":1,"receipts":[],"settings":{"name":"Теплица","timezone":2,'
+                '"weblogin":"u","webpass":"dummy","ap":"Lab-AP","nested":{"id":42}}}',
+                encoding='utf-8')
         compile_device(work)
         certificates(work)
         ports = broker_config(work)
