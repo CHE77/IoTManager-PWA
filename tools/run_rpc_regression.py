@@ -29,7 +29,7 @@ def run(name, directory, command):
     if name == 'build':
         ok = ok and (Path(command[-1]) / 'sw.js').is_file()
     summary = [line for line in lines if line.startswith(
-        ('Host suites:', 'G6 passed', 'G11 passed', 'G12 settings:', 'ℹ pass ', '# pass ', 'SKIP '))]
+        ('Host suites:', 'G6 passed', 'G11 passed', 'G12 settings:', 'H5 passed', 'ℹ pass ', '# pass ', 'SKIP '))]
     if not ok:
         summary.append('Run separately in ' + str(directory) + ' — ' + shlex.join(map(str, command)))
     return ok, f'{time.monotonic()-started:.1f}s ' + ' '.join(summary)
@@ -39,6 +39,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('client', type=Path, help='trusted iotmanager-svelte-reconstruction checkout')
     parser.add_argument('--jobs', type=int, choices=range(1, 5), default=3)
+    parser.add_argument('--with-pwa', action='store_true', help='Also run the H5 Chrome rename workflow')
     args = parser.parse_args()
     client = args.client.resolve()
     for path in ('package.json', 'scripts/settings-live.mjs', 'scripts/test-settings-mqtt.mjs'):
@@ -54,6 +55,8 @@ def main():
             'build': (client, ['npm', 'run', 'build', '--', '--outDir', tmp]),
             'mqtt-reconnect': (ROOT, lab),
         }
+        if args.with_pwa:
+            tasks['mqtt-pwa'] = (ROOT, [*lab, '--check-pwa'])
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             futures = {pool.submit(run, name, *task): name for name, task in tasks.items()}
             for future in as_completed(futures):

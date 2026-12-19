@@ -205,6 +205,7 @@ G6 reconnects and G11 consent/idle tests run independently. A reported
 skip in the firmware or JS tests fails the group. The live lab includes
 a full minute of idle time. The regression command does not perform a
 board build, measure on-device memory or test real broker policy.
+Add --with-pwa for the sixth group, the H5 browser test described below.
 
 ### Optional device diagnostic
 
@@ -265,3 +266,30 @@ simulated interruptions before the decision, after the decision and
 after installation. These process tests do not measure flash behavior
 or device resource limits. The G11 --check-live run also verifies the
 updated name through the existing reader and checks a new session.
+
+## H5 owner edit through Classic to the production PWA
+
+Run from the firmware root with the matching Extended client, local
+dependencies, Mosquitto with WebSockets, and google-chrome or chromium.
+The first command runs H5 alone. The second includes it in the batch.
+
+```sh
+/usr/bin/python3 tools/run_rpc_mqtt_lab.py /path/to/iotmanager-svelte-reconstruction --check-pwa
+/usr/bin/python3 tools/run_rpc_regression.py /path/to/iotmanager-svelte-reconstruction --with-pwa
+```
+
+The two owner tabs use the local G11 action pipe and H2/H3 host journal.
+After the change event, the runner reads settingsSafe again over the
+existing verified reader channel. It uses only the resulting name in a
+synthetic protocol 1 /info publication with the same prefix and chip ID.
+The production PWA connects over WebSockets to a separate temporary
+Classic broker. That broker accepts loopback clients without credentials.
+Its two listener ACLs limit traffic to HELLO on the prefix and the one
+/info topic, in opposite directions. Use a trusted workstation. The
+settings broker still requires mTLS and disallows retained publications.
+
+H5 checks a conflicting owner tab, restart readback, a deliberately old
+retained name, fresh resolution and a service worker reload offline. It
+does not exercise the board's publishDeviceInfo implementation, physical
+flash, actual broker ACLs or a production write channel. The Chrome
+profile, test build, brokers and host journal are temporary.

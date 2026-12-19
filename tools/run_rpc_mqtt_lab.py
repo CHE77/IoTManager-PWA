@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""G6/G11 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
+"""G6/G11/H5 opt-in lab. Only fresh loopback listeners, certificates and synthetic data."""
 import argparse
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
 from pathlib import Path
@@ -43,11 +44,15 @@ def certificates(work):
                                               serialization.NoEncryption()))
 
 
-def broker_config(work):
+def loopback_ports():
     with socket.socket() as tcp, socket.socket() as ws:
         for sock in (tcp, ws):
             sock.bind((LOOPBACK, 0))
-        ports = (tcp.getsockname()[1], ws.getsockname()[1])
+        return (tcp.getsockname()[1], ws.getsockname()[1])
+
+
+def broker_config(work):
+    ports = loopback_ports()
     base = '/' + 'x'*100 + '/' + 'y'*23 + '/rpc/v1/reader_1/settingsSafe/'
     (work / 'acl').write_text(f'user device\ntopic read {base}get\ntopic write {base}reply\n'
                               f'user reader\ntopic write {base}get\ntopic read {base}reply\n'
@@ -61,6 +66,48 @@ def broker_config(work):
                    'require_certificate true\nuse_identity_as_username true\n')
     (work / 'lab.conf').write_text(config)
     return ports
+
+
+def classic_config(work):
+    # Separate disposable broker. Retained Classic metadata must never
+    # change the settings broker's mTLS, ACL or no-retain requirements.
+    tcp, ws = loopback_ports()
+    prefix = '/' + 'x'*100
+    info = prefix + '/' + 'y'*23 + '/info'
+    (work / 'publisher.acl').write_text(f'topic read {prefix}\ntopic write {info}\n')
+    (work / 'browser.acl').write_text(f'topic write {prefix}\ntopic read {info}\n')
+    config = 'per_listener_settings true\npersistence false\nmax_packet_size 2048\n'
+    for port, protocol, role in ((tcp, 'mqtt', 'publisher'), (ws, 'websockets', 'browser')):
+        config += (f'listener {port} {LOOPBACK}\nprotocol {protocol}\nsocket_domain ipv4\n'
+                   f'allow_anonymous true\nacl_file {role}.acl\n')
+    (work / 'classic.conf').write_text(config)
+    return tcp, ws
+
+
+@contextmanager
+def running_broker(broker, work, name):
+    log = work / (name + '.log')
+    with log.open('wb') as output:
+        process = subprocess.Popen([broker, '-c', name + '.conf'], cwd=work, stdout=output,
+                                   stderr=subprocess.STDOUT)
+        try:
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError(f'{name} broker failed to start. Check MQTT/WS support.')
+                if ' running' in log.read_text():
+                    break
+                time.sleep(0.05)
+            else:
+                raise TimeoutError(f'{name} broker did not report readiness')
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
 
 
 def compile_device(work):
@@ -85,8 +132,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--interactive', action='store_true', help='G11 owner and reader pages on loopback')
     mode.add_argument('--check-live', action='store_true', help='G11 automated interactive lab checks')
+    mode.add_argument('--check-pwa', action='store_true', help='H5 owner to Classic PWA in headless Chrome')
     args = parser.parse_args()
-    live = args.interactive or args.check_live
+    live = args.interactive or args.check_live or args.check_pwa
+    if args.check_pwa:
+        chrome = shutil.which('google-chrome') or shutil.which('chromium')
+        if not chrome:
+            parser.error('H5 requires a local google-chrome or chromium executable')
     script = (args.client / 'scripts' / ('settings-live.mjs' if live else 'test-settings-mqtt.mjs')).resolve(strict=True)
     broker = shutil.which('mosquitto') or '/usr/sbin/mosquitto'
     with tempfile.TemporaryDirectory(prefix='iotm-g6-') as tmp:
@@ -100,31 +152,16 @@ def main():
         compile_device(work)
         certificates(work)
         ports = broker_config(work)
-        log = work / 'broker.log'
-        with log.open('wb') as output:
-            process = subprocess.Popen([broker, '-c', 'lab.conf'], cwd=work, stdout=output,
-                                       stderr=subprocess.STDOUT)
-            try:
-                for _ in range(100):
-                    if process.poll() is not None:
-                        raise RuntimeError('Lab broker failed to start. Check MQTT/WSS support.')
-                    if ' running' in log.read_text():
-                        break
-                    time.sleep(0.05)
-                else:
-                    raise TimeoutError('Lab broker did not report readiness')
-                command = ['node', script, *map(str, ports)]
-                if args.check_live:
-                    command.append('--check')
-                subprocess.run(command, cwd=work, check=True, timeout=3100 if args.interactive else 90)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
+        with ExitStack() as stack:
+            stack.enter_context(running_broker(broker, work, 'lab'))
+            command = ['node', script, *map(str, ports)]
+            if args.check_live:
+                command.append('--check')
+            elif args.check_pwa:
+                classic = classic_config(work)
+                stack.enter_context(running_broker(broker, work, 'classic'))
+                command.extend(['--check-pwa', *map(str, classic), chrome])
+            subprocess.run(command, cwd=work, check=True, timeout=3100 if args.interactive else 90)
 
 
 if __name__ == '__main__':
