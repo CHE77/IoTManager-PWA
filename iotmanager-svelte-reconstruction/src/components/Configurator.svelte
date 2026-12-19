@@ -1,4 +1,7 @@
 <script>
+ import {tick} from 'svelte';
+ import ScenarioDiagnostics from './ScenarioDiagnostics.svelte';
+ import {checkScenario} from '../lib/scenarioDiagnostics.js';
  import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
  import {newDraft,reviewDraft,previewDraft,labFrameLimit} from '../lib/configDraft.js';
  import DraftPreview from './DraftPreview.svelte';
@@ -9,15 +12,37 @@
  let counter=0;const rowKey=()=>globalThis.crypto?.randomUUID?.()||'row-'+(++counter);
  let choice='',importError='',rowKeys=[],lastModel,draft,review=null,reading=false;
  let invalid=new Set(),preview=null;
+ let editor,diagnostics=null,originalIds=new Map();
  function reset(source){
   draft=newDraft(source);
   rowKeys=draft.config.map(()=>rowKey());
+  originalIds=new Map(rowKeys.map((key,i)=>[key,draft.config[i].id]));
+  diagnostics=null;
   invalid=new Set();
   review=null;
   preview=null;
   importError='';
  }
- function changed(){review=null;preview=null;importError='';onDirty(true)}
+ function changed(){review=null;preview=null;diagnostics=null;importError='';onDirty(true)}
+ function inspectScenario(){
+  diagnostics=checkScenario(draft,model.config,originalIds,rowKeys);
+ }
+ async function jump(issue){
+  review=null;
+  await tick();
+  editor.focus({preventScroll:true});
+  editor.setSelectionRange(issue.start,issue.end);
+  if(editor.scrollHeight>editor.clientHeight){
+   // Measure the prefix at the actual text width, including wrapped lines.
+   const probe=editor.cloneNode(false);
+   probe.style.cssText='position:fixed;visibility:hidden;height:0;min-height:0;border:0;overflow:hidden;width:'+editor.clientWidth+'px';
+   probe.value=editor.value.slice(0,issue.end);
+   editor.after(probe);
+   editor.scrollTop=probe.scrollHeight-editor.clientHeight/2;
+   probe.remove();
+  }
+  editor.scrollIntoView({block:'center'});
+ }
  function showPreview(){
   try{
    importError='';
@@ -33,6 +58,7 @@
   try{
    importError='';
    review=reviewDraft(model,draft);
+   inspectScenario();
   }catch(e){importError=e.message}
  }
  function discard(){
@@ -56,7 +82,7 @@
    const data=importConfig(await file.text());
    if(source!==model||busy||!confirm('Заменить черновик данными из файла? Записи на устройство не будет.'))return;
    draft.config=data.config;draft.scenario=data.scenario;
-   rowKeys=draft.config.map(()=>rowKey());invalid=new Set();changed();
+   rowKeys=draft.config.map(()=>rowKey());originalIds=new Map();invalid=new Set();changed();
   }catch(e){importError=e.message}
   finally{reading=false}
  }
@@ -67,10 +93,16 @@
 <div class="table-scroll"><table class="config-table"><thead><tr><th>Тип</th><th>Id</th><th>Виджет</th><th>Вкладка</th><th>Название</th><th></th><th></th><th></th></tr></thead><tbody>
 {#each draft.config as item,i (rowKeys[i])}<ElementEditor {item} widgets={model.widgets} {physicalTest} onChange={x=>edit(i,x)} onRemove={()=>remove(i)} onValid={ok=>validity(rowKeys[i],ok)} removable={!physicalTest||!isTestBase(item.id)} {onOrder}/>{/each}
 </tbody></table></div></Panel>
-<Panel title="Сценарии"><textarea class="scenario" aria-label="Сценарии" rows={draft.scenario.split('\n').length+1} bind:value={draft.scenario} readonly={physicalTest&&readOnly} on:input={changed} spellcheck="false"></textarea>{#if physicalTest}<p class="hint">Испытание: разрешён только сценарий vbtn34 → vout43 (123/45). Изменяйте его отдельно от элементов. Для удаления восстановите один пробел.</p><button disabled={readOnly||busy} on:click={()=>{draft.scenario=TEST_SCENARIO;changed()}}>Вставить тестовый сценарий</button> <button disabled={readOnly||busy} on:click={()=>{draft.scenario=' ';changed()}}>Удалить тестовый сценарий</button>{/if}</Panel>
+<Panel title="Сценарии">
+ <textarea bind:this={editor} class="scenario" class:bounded={!physicalTest&&!readOnly} aria-label="Сценарии" rows={draft.scenario.split('\n').length+1} bind:value={draft.scenario} readonly={physicalTest&&readOnly} on:input={changed} spellcheck="false"></textarea>
+ {#if !physicalTest&&!readOnly&&!review}
+  <button type="button" class="check-scenario" disabled={busy||reading} on:click={inspectScenario}>Проверить сценарий</button>
+  {#if diagnostics}<ScenarioDiagnostics result={diagnostics} onJump={jump} busy={busy||reading}/>{/if}
+ {/if}
+ {#if physicalTest}<p class="hint">Испытание: разрешён только сценарий vbtn34 → vout43 (123/45). Изменяйте его отдельно от элементов. Для удаления восстановите один пробел.</p><button disabled={readOnly||busy} on:click={()=>{draft.scenario=TEST_SCENARIO;changed()}}>Вставить тестовый сценарий</button> <button disabled={readOnly||busy} on:click={()=>{draft.scenario=' ';changed()}}>Удалить тестовый сценарий</button>{/if}</Panel>
 </div></fieldset>
 {#if review}
- <DraftReview source={model} {review} {busy} onCancel={()=>review=null} onApply={()=>onSave(review)}/>
+ <DraftReview source={model} {review} {busy} {diagnostics} onJump={jump} onCancel={()=>review=null} onApply={()=>onSave(review)}/>
 {:else}
  <Panel>
   {#if !physicalTest&&!readOnly}
@@ -96,6 +128,8 @@
  <DraftPreview {preview} onClose={()=>preview=null}/>
 {/if}
 <style>
+ .check-scenario{margin-top:8px;min-height:44px}
+ .scenario.bounded{max-height:55vh}
  .actions button,.actions .file-button{height:auto;min-height:44px}
  .actions button.check{background:#116964;color:white;border-color:#116964}
  .actions button:disabled{opacity:.55}

@@ -1,5 +1,8 @@
 <script>
  import {onMount} from 'svelte';
+ import ScenarioDiagnostics from './ScenarioDiagnostics.svelte';
+ export let diagnostics;
+ export let onJump;
  import {makeBackup} from '../lib/diagnostics.js';
  export let source;
  export let review;
@@ -52,7 +55,9 @@
  {#if review.scenarioChanged}
   <p>Сценарий изменён · {review.oldSize} → {review.newSize} байт. Текст доступен выше.</p>
  {/if}
- {#if review.scenario.trim()}<p class="warning">Проверьте сценарий и ссылки на ID вручную. Проверка синтаксиса сценариев пока недоступна.</p>{/if}
+ {#if review.scenario.trim()&&diagnostics}
+  <ScenarioDiagnostics result={diagnostics} {onJump} {busy}/>
+ {/if}
  <p class="hint">Копия содержит исходные файлы конфигурации, включая параметры модулей и сценарий. Храните её локально.</p>
  <div class="buttons">
   <button disabled={busy} on:click={onCancel}>Вернуться к правкам</button>
@@ -71,8 +76,7 @@
  article{border-top:1px solid #dde5e8;padding:12px 0}
  h3{margin:0 0 6px;font-size:15px}
  small{display:inline-block;color:#116964;background:#e2f4ef;border-radius:12px;margin-left:5px;padding:4px 8px;font-size:12px}
- small.removed,.warning{color:#983e20;background:#fff0e8}
- .warning{padding:10px}
+ small.removed{color:#983e20;background:#fff0e8}
  .field{display:grid;grid-template-columns:7rem 1fr auto 1fr;gap:10px;padding:4px 0}
  .field bdi{white-space:pre-wrap}
  p{line-height:1.5;margin:8px 0}

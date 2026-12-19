@@ -13,6 +13,24 @@ WebSocket text commands `command|JSON`, reply binary `txresp|0012|JSON`. Errors 
 
 Preparation is in memory and connection-scoped, expires after 60 seconds. Commit requires unchanged revision. Server computes layout and compares supplied layout; malformed content and duplicate IDs rejected. Receipt digest covers prepared request (or undo request), not a digital signature. Snapshot is authoritative; the three exports are derived. Last 64 receipts are retained. Undo covers config/layout/scenario only. HTTP reads expose committed snapshot. Legacy WS writes remain for comparison with original UI; their compatibility does not add transaction capabilities to physical ESP.
 
+## I3 local scenario diagnostics in client.10
+
+In the Web Lab editor, use **Проверить сценарий** or review a changed
+draft. Select a warning to focus the matching text. Edits invalidate
+results. Original row keys distinguish a rename or reused ID from a
+deletion. Imports reset that association. No automatic rewrite, execution,
+transport, or change to the transaction payload.
+
+The scanner follows the firmware IoTScenario expression grammar for
+if/then/else, blocks, updates and calls. It skips # comments and double
+quoted strings. It checks item names and method receivers, including
+argument expressions. Bare calls, exit dispatch and onInit, onStart and
+onWifi follow the firmware's special handling. Network items may be
+created at runtime, so warnings are advisory. Review command names,
+argument types, execution effects and device limits manually. Analysis
+stops on a structural error, nesting beyond 96 or 40 findings. This
+check does not authorize a physical write.
+
 ## I2 dashboard preview in client.9
 
 In the Web Lab configurator, open **Предпросмотр панели** with or without
@@ -43,8 +61,8 @@ automatic submission. Review is local. It validates IDs, module and
 widget availability, modifier types, Loging.logid, generated topics
 including chart dates, and the 2 MiB Web Lab request limit in UTF-8.
 This limit belongs to the lab WebSocket. It does not measure ESP heap
-or free flash. Scenario text is opaque. Check references and syntax
-manually before confirmation.
+or free flash. The transaction preserves scenario text independently
+of the advisory checks in I3.
 
 Review lists additions, removals, display field changes, other parameter
 counts, ordering, layout differences and scenario sizes. The optional
