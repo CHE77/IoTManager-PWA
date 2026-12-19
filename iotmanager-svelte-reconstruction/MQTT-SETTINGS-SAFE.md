@@ -35,3 +35,32 @@ from /info, a proof flag or fields received in a response.
 Run node --test tests/mqtt-settings-safe.test.js. The firmware counterpart
 is tests/host/rpc_settings_protocol_test.cpp on feature/mqtt-extended.
 The two suites pin identical request and response bytes.
+
+## G5 authenticated records
+
+src/lib/mqttSettingsChannel.js wraps G4 with Web Crypto AES-256-GCM.
+This is an isolated adapter. The app does not subscribe or publish.
+The production authority, independent authenticated session setup, verified
+TLS/WSS connections, broker policy and on-board resource checks are pending.
+
+The trusted authority supplies a stable frozen identity, root and principal,
+an eight-byte context and fresh non-extractable CryptoKey handles. sendKey
+permits encryption only and receiveKey permits decryption only. Keys are
+distinct, session-specific and exclusive to this channel. No raw key,
+password, stored device key or proof flag may be supplied by the UI.
+Never recreate a handle from old key material. The in-memory WeakSet
+only detects reuse of the same object in this module instance.
+
+Use one channel owner and a strictly increasing positive uint32 sequence.
+begin reserves it before encryption. Cancelled and failed operations still
+consume their numbers. A new authenticated session with new keys is required
+before counter exhaustion. close on logout, expiry, disconnect, profile
+change or revocation. The authority returns null immediately on loss of
+access and releases all key references. No pending request survives close.
+
+accept takes the ciphertext and trusted MQTT metadata with the exact local
+session reference. Only a verified record enters G4. The complete topic is
+authenticated, and the outer sequence must equal the encrypted sequence.
+Use node --test tests/mqtt-settings-channel.test.js for the shared public
+fixture, cancellation and identity tests. See firmware
+docs/MQTT-RPC-SETTINGS-CHANNEL.md for the record layout.
