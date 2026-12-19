@@ -104,10 +104,22 @@ protected:
     ~ReadAuthority() = default;
 };
 
+#if IOTM_RPC_SETTINGS_SELFTEST
+// Dedicated RAM workspace. Diagnostic sessions never consult live settings.
+struct SettingsDiagnosticInput {
+    uint8_t bytes[4096];
+};
+#endif
+
 class SettingsReadSession {
 public:
     SettingsReadSession(ReadAuthority& authority, LocalOwnerAuthority& local)
         : authority_(authority), local_(local) {}
+#if IOTM_RPC_SETTINGS_SELFTEST
+    SettingsReadSession(ReadAuthority& authority, LocalOwnerAuthority& local,
+                        SettingsDiagnosticInput& input)
+        : authority_(authority), local_(local), diagnostic_(&input) {}
+#endif
     SettingsReadSession(const SettingsReadSession&) = delete;
     SettingsReadSession& operator=(const SettingsReadSession&) = delete;
     // Local adapter only. The deadline starts before displaying the prompt.
@@ -125,6 +137,9 @@ private:
     Result recheck(const ReadState& state);
     ReadAuthority& authority_;
     LocalOwnerAuthority& local_;
+#if IOTM_RPC_SETTINGS_SELFTEST
+    SettingsDiagnosticInput* const diagnostic_ = nullptr;
+#endif
     SessionLease lease_;
     ReadConsent consent_;
     settings_channel::Material material_;

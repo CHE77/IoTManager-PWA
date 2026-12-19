@@ -17,11 +17,12 @@ CPP = (
     'local_settings_mode_policy', 'local_settings_boot_recovery', 'local_settings_backend',
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
     'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
-    'rpc_settings_channel',
+    'rpc_settings_channel', 'rpc_settings_selftest',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
-               'rpc_mqtt_delivery', 'rpc_settings_protocol', 'rpc_settings_channel')
+               'rpc_mqtt_delivery', 'rpc_settings_protocol', 'rpc_settings_channel',
+               'rpc_settings_selftest')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
           'local_settings_littlefs', *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
@@ -91,13 +92,28 @@ def main():
                     variants = (('', []),)
                     opt_in = '-DIOTM_RPC_LOCAL_SETTINGS_TRANSACTION=1'
                     recovery = '-DIOTM_RPC_LOCAL_SETTINGS_RECOVERY=1'
+                    proof = '-DIOTM_RPC_KEY_PROOF=1'
+                    diagnostic = '-DIOTM_RPC_SETTINGS_SELFTEST=1'
                     if name == 'local_settings_mode_policy':
+                        reviewed = [opt_in, recovery, proof, diagnostic]
                         variants = (('default', []), ('transaction', [opt_in]),
-                                    ('recovery', [opt_in, recovery]))
+                                    ('recovery', [opt_in, recovery]), ('selftest', reviewed))
+                        invalid = ([opt_in, proof, diagnostic], [opt_in, recovery, diagnostic],
+                                   [opt_in, recovery, proof, '-DIOTM_RPC_SETTINGS_SELFTEST=2'],
+                                   [*reviewed, '-DIOTM_RPC_STORAGE_FIXTURE=1'],
+                                   [*reviewed, '-DIOTM_RPC_LOCAL_ENROLLMENT=1'])
+                        for options in invalid:
+                            cmd = [os.environ.get('CXX', 'g++'), *flags, *options, '-fsyntax-only',
+                                   str(source / (name + '_test.cpp'))]
+                            rejected = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                            if not rejected.returncode or 'settings self-test' not in rejected.stderr.lower():
+                                raise subprocess.SubprocessError('self-test guard not enforced')
                     elif name in BACKENDS:
                         extra = [opt_in, '-I' + str(source / 'settings_fakes'), '-I' + str(json_src)]
                         if name in E2_BACKENDS:
                             extra.append(recovery)
+                        if name == 'rpc_settings_selftest':
+                            extra += [diagnostic, proof]
                         variants = (('', extra),)
                     for variant, extra_flags in variants:
                         out = str(Path(work) / (name + variant))

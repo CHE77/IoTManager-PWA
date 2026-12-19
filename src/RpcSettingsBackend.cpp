@@ -252,23 +252,14 @@ struct SnapshotInput {
     }
 };
 
-bool projectVerifiedSettings(SettingsSafe& out) {
-    RecoveryStore store;
-    using recovery::Path;
-    if (!store.isolated() || local_fs::lookup(store.path(Path::Next)) != local_fs::Presence::Missing)
-        return false;
-    std::unique_ptr<SnapshotInput> input(new(std::nothrow) SnapshotInput);
-    size_t n = 0;
+// Parse only the verified live generation or the fixed G12 RAM vector.
+bool projectFields(RecoveryStore& store, uint8_t* bytes, size_t n, SettingsSafe& out) {
     recovery::Digest digest;
-    if (!input || store.read(Path::Live,input->bytes,maxSettings,n) != recovery::Read::Present ||
-        !n || !store.hash(input->bytes,n,digest) || !(digest == activeDigest)) return false;
-
-    // Only the exact JSON validated by E2 at boot or successful save can reach here.
     StaticJsonDocument<JSON_OBJECT_SIZE(2)> filter;
     filter["name"] = true;
     filter["timezone"] = true;
     StaticJsonDocument<JSON_OBJECT_SIZE(2)> fields;
-    if (deserializeJson(fields,reinterpret_cast<char*>(input->bytes),n,
+    if (deserializeJson(fields,reinterpret_cast<char*>(bytes),n,
                         DeserializationOption::Filter(filter)) || fields.overflowed()) return false;
     const char* name = fields["name"].as<const char*>();
     if (!name || !validDeviceName(name,strlen(name))) return false;
@@ -288,6 +279,37 @@ bool projectVerifiedSettings(SettingsSafe& out) {
     out.length = length;
     return true;
 }
+
+bool projectVerifiedSettings(SettingsSafe& out) {
+    RecoveryStore store;
+    using recovery::Path;
+    if (!store.isolated() || local_fs::lookup(store.path(Path::Next)) != local_fs::Presence::Missing)
+        return false;
+    std::unique_ptr<SnapshotInput> input(new(std::nothrow) SnapshotInput);
+    size_t n = 0;
+    recovery::Digest digest;
+    if (!input || store.read(Path::Live,input->bytes,maxSettings,n) != recovery::Read::Present ||
+        !n || !store.hash(input->bytes,n,digest) || !(digest == activeDigest)) return false;
+    return projectFields(store,input->bytes,n,out);
+}
+
+#if IOTM_RPC_SETTINGS_SELFTEST
+bool projectDiagnostic(SettingsDiagnosticInput& input, SettingsSafe& out) {
+    static_assert(sizeof(input.bytes) == maxSettings,"match snapshot allocation");
+    // Same maximum escaped name as the G6 loopback test. No filesystem calls.
+    const char prefix[] = R"({"name":")";
+    const char suffix[] = R"(","timezone":-12,"ignored":true})";
+    size_t n = sizeof(prefix)-1;
+    memcpy(input.bytes,prefix,n);
+    for (unsigned i = 0; i < 96; ++i) {
+        input.bytes[n++] = '\\';
+        input.bytes[n++] = '"';
+    }
+    memcpy(input.bytes+n,suffix,sizeof(suffix)-1);
+    RecoveryStore store;
+    return projectFields(store,input.bytes,n+sizeof(suffix)-1,out);
+}
+#endif
 #else
 const char* snapshotStatus(LocalSettingsSnapshot state) {
     switch (state) {
@@ -392,7 +414,11 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
 static Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
-                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output) {
+                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output
+#if IOTM_RPC_SETTINGS_SELFTEST
+                        , SettingsDiagnosticInput* diagnostic = nullptr
+#endif
+                        ) {
     output = SettingsSafe{};
     const auto envelope = checkEnvelope(evidence);
     if (envelope != Result::Allow) return envelope;
@@ -410,6 +436,9 @@ static Result readSettingsSafe(const Context& evidence, Delivery delivery, Sessi
     checked.liveLease = checked.freshRequest = true;
     const Result auth = authorize(Operation::ReadSettingsSafe,checked);
     if (auth != Result::Allow) return auth;
+#if IOTM_RPC_SETTINGS_SELFTEST
+    if (diagnostic) return projectDiagnostic(*diagnostic,output) ? Result::Allow : Result::Unavailable;
+#endif
     if (!localWritesAllowed() || localSettingsGate.recoveryRequired()) return Result::Unavailable;
     LocalSettingsWriteGate::Lease guard(localSettingsGate);
     if (!guard.acquired()) return Result::Busy;
@@ -553,7 +582,11 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     evidence.validEnvelope = request.validEnvelope;
     evidence.readScope = state.grant.settingsSafe;
     const auto result = readSettingsSafe(evidence,request.delivery,lease_,
-        state.nowMs,request.sequence,output);
+        state.nowMs,request.sequence,output
+#if IOTM_RPC_SETTINGS_SELFTEST
+        , diagnostic_
+#endif
+        );
     if (result != Result::Allow) return result;
     const auto finalCheck = recheck(authority_.current());
     if (finalCheck != Result::Allow) output = SettingsSafe{};

@@ -168,6 +168,10 @@ void setup() {
     iotm_rpc_selftest::run();
 #endif
 
+#if IOTM_RPC_SETTINGS_SELFTEST
+    iotm_rpc::runSettingsSelfTest();
+#endif
+
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
     settingsStartupAllowed = iotm_rpc::recoverLocalSettingsAtBoot(settingsFsMounted);
     if (!settingsStartupAllowed) {

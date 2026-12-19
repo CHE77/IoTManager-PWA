@@ -4,6 +4,9 @@
 #include "LocalSettingsMode.h"
 
 namespace iotm_rpc {
+#if IOTM_RPC_SETTINGS_SELFTEST
+void runSettingsSelfTest();
+#endif
 #if IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
 // Run once before normal startup. Do not load ambiguous settings.

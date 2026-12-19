@@ -189,3 +189,47 @@ public synthetic vectors. This lab tests interoperability and lifecycle.
 It provides no production key agreement or confidentiality against local
 users. The automated runner executes the same reader module in Node.
 Verify actual browser Web Crypto separately on the interactive pages.
+
+## G12 bundled checks
+
+From the firmware root, use the trusted Extended client checkout with
+dependencies already installed. No PlatformIO invocation or upload.
+
+```sh
+/usr/bin/python3 tools/run_rpc_regression.py /path/to/iotmanager-svelte-reconstruction
+```
+
+This runs five groups with three workers by default. Use --jobs 1 on
+memory-constrained hosts. The host suites, PWA tests, temporary Vite build,
+G6 reconnects and G11 consent/idle tests run independently. A reported
+skip in the firmware or JS tests fails the group. The live lab includes
+a full minute of idle time. The regression command does not perform a
+board build, measure on-device memory or test real broker policy.
+
+### Optional device diagnostic
+
+For a scheduled board check, enable IOTM_RPC_SETTINGS_SELFTEST=1 only
+in a reviewed esp8266_4mb or esp32_4mb build with the E2 transaction,
+recovery and key proof flags already enabled. Leave enrollment and storage
+fixture modes off. Do not change a device's storage mode just for this
+diagnostic. The switch defaults to zero and the extra diagnostic source
+compiles to an empty object when off.
+
+After the maintenance exit and before E2 startup recovery, the diagnostic
+uses a separate session with a fixed RAM input. It shares the grant,
+projection, record and platform crypto code with the normal path. Vector
+source is the first G6 loopback read at epoch 1, with a 96-quote name
+and UTC offset -12. Compare all 276 response bytes. Also test pending
+denial, replay, simulated expiry and material cleanup. The diagnostic
+does not open files, load stored keys, subscribe or publish. It never
+enables remote RPC or changes the normal recovery decision.
+
+Expect G12 settings: PASS and a second G12 heap line. bytes reports the
+temporary probe object size (5504 on both tested toolchains). Times are
+microseconds for the check, derivation and first read. Heap and largest
+block snapshots are taken before allocation, with the probe alive and
+after release. These exclude TLS and do not measure peak usage, stack,
+fragmentation over time or normal loop latency. SKIP_MEMORY and any
+other non-PASS status need investigation. Startup continues normally.
+For a combined hardware checkpoint record only the G12 lines, E2 status,
+fresh heartbeat heap and uptime. Keep credentials and raw logs private.
