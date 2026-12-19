@@ -1,22 +1,22 @@
 // Static subset of src/classes/IoTScenario.cpp. No evaluation or I/O.
-// Use textarea offsets (UTF-16 with LF) even for imported CRLF documents.
+// Diagnostics use textarea offsets. Repairs scan the original line endings.
 const events=new Set(['onInit','onStart','onWifi']);
 const binary=new Set([':=','=','+=','-=','*=','/=','|','&','==','!=','<=','>=','<','>','+','-','/','*']);
 const keywords=new Set(['if','then','else']);
 const identifier=/^[A-Za-z_][A-Za-z_0-9]*$/;
 const maxIssues=40;
+export const canRenameReference=id=>typeof id==='string'&&identifier.test(id)&&
+ !keywords.has(id)&&!events.has(id)&&id!=='exit';
 
 function* tokens(text){
- const pattern=/[\t\v\f ;\n]+|#[^\n]*|[A-Za-z_][A-Za-z_0-9]*|[0-9][0-9.]*|==|:=|!=|<=|>=|\+\+|--|\+=|-=|\*=|\/=|./gsy;
+ const pattern=/[\t\v\f ;]+|\r\n?|\n|#[^\r\n]*|[A-Za-z_][A-Za-z_0-9]*|[0-9][0-9.]*|==|:=|!=|<=|>=|\+\+|--|\+=|-=|\*=|\/=|./gsy;
  let line=1;
  while(pattern.lastIndex<text.length){
   const start=pattern.lastIndex;
   const raw=pattern.exec(text)[0];
   if(raw[0]==='#')continue;
-  if(/^[\t\v\f ;\n]/.test(raw)){
-   for(const c of raw)if(c==='\n')line++;
-   continue;
-  }
+  if(raw[0]==='\n'||raw[0]==='\r'){line++;continue}
+  if(/^[\t\v\f ;]/.test(raw))continue;
   let kind=raw;
   const at={line,start,end:pattern.lastIndex};
   if(raw==='"'){
@@ -26,7 +26,7 @@ function* tokens(text){
     let c=text[i++];
     if(c==='"'){closed=true;break}
     if(c==='\\'&&i<text.length)c=text[i++];
-    if(c==='\n')line++;
+    if(c==='\n'||(c==='\r'&&text[i]!=='\n'))line++;
    }
    pattern.lastIndex=i;
    kind=closed?'string':'unclosed';
@@ -43,12 +43,28 @@ export function checkScenario(draft,sourceConfig=[],originalIds=new Map(),rowKey
  const text=draft.scenario.replace(/\r\n?/g,'\n');
  const ids=new Map(),renamed=new Map(),reassigned=new Set();
  const previous=new Set(sourceConfig.map(row=>row.id));
+ const tracked=new Set(originalIds.values());
  for(const [i,row] of draft.config.entries()){
   const old=originalIds.get(rowKeys[i]);
   if(old&&old!==row.id)renamed.set(old,row.id);
-  if(originalIds.size&&previous.has(row.id)&&old!==row.id)reassigned.add(row.id);
+  if(tracked.has(row.id)&&old!==row.id)reassigned.add(row.id);
   ids.set(row.id,(ids.get(row.id)||0)+1);
  }
+ return scanScenario(text,(t,report)=>{
+  const id=t.raw,count=ids.get(id),replacement=renamed.get(id);
+  if(count>1)report(t,'Несколько элементов с ID «'+id+'».');
+  else if(replacement&&identifier.test(replacement)&&!keywords.has(replacement))
+   report(t,'ID «'+id+'» изменён на «'+replacement+'».'+(count?' Старый ID теперь у другого элемента.':''));
+  else if(reassigned.has(id))report(t,'ID «'+id+'» теперь у другого элемента.');
+  else if(!count&&!events.has(id)){
+   if(renamed.has(id))report(t,'ID «'+id+'» изменён. Новый ID нельзя использовать в сценарии.');
+   else if(previous.has(id)||tracked.has(id))report(t,'В черновике больше нет элемента «'+id+'».');
+   else report(t,'ID «'+id+'» не найден в черновике. Проверьте сетевые элементы.');
+  }
+ });
+}
+
+export function scanScenario(text,visit){
  const issues=[];
  let references=0,rules=0,complete=true;
  const stream=tokens(text);
@@ -72,17 +88,8 @@ export function checkScenario(draft,sourceConfig=[],originalIds=new Map(),rowKey
   return next();
  }
  function reference(t){
-  const id=t.raw,count=ids.get(id),replacement=renamed.get(id);
   references++;
-  if(count>1)report(t,'Несколько элементов с ID «'+id+'».');
-  else if(replacement&&identifier.test(replacement)&&!keywords.has(replacement))
-   report(t,'ID «'+id+'» изменён на «'+replacement+'».'+(count?' Старый ID теперь у другого элемента.':''));
-  else if(reassigned.has(id))report(t,'ID «'+id+'» теперь у другого элемента.');
-  else if(!count&&!events.has(id)){
-   if(renamed.has(id))report(t,'ID «'+id+'» изменён. Новый ID нельзя использовать в сценарии.');
-   else if(previous.has(id))report(t,'В черновике больше нет элемента «'+id+'».');
-   else report(t,'ID «'+id+'» не найден в черновике. Проверьте сетевые элементы.');
-  }
+  visit(t,report);
  }
  function primary(depth){
   if(depth>96)fail('Слишком глубокая вложенность для локальной проверки.');

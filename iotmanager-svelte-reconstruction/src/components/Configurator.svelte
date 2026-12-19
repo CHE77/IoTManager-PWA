@@ -2,6 +2,8 @@
  import {tick} from 'svelte';
  import ScenarioDiagnostics from './ScenarioDiagnostics.svelte';
  import {checkScenario} from '../lib/scenarioDiagnostics.js';
+ import {planRepairs} from '../lib/referenceRepair.js';
+ import ReferenceRepair from './ReferenceRepair.svelte';
  import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
  import {newDraft,reviewDraft,previewDraft,labFrameLimit} from '../lib/configDraft.js';
  import DraftPreview from './DraftPreview.svelte';
@@ -13,17 +15,49 @@
  let choice='',importError='',rowKeys=[],lastModel,draft,review=null,reading=false;
  let invalid=new Set(),preview=null;
  let editor,diagnostics=null,originalIds=new Map();
- function reset(source){
-  draft=newDraft(source);
+ let repairs=null,undo=null,repairError='';
+ $: renamed=draft?.config.some((row,i)=>originalIds.has(rowKeys[i])&&originalIds.get(rowKeys[i])!==row.id);
+ function clearRepairs(){
+  repairs=null;
+  undo=null;
+  repairError='';
+ }
+ function propose(){
+  repairError='';
+  try{repairs=planRepairs(draft,originalIds,rowKeys)}
+  catch(e){repairError=e.message}
+ }
+ function applyRepairs(selected){
+  if(!repairs||busy||reading||physicalTest||readOnly||review||invalid.size)return;
+  const result=repairs.apply(draft,selected);
+  const before={draft,originalIds,count:result.count};
+  draft=result.draft;
+  originalIds=result.ids;
+  changed();
+  undo=before;
+  inspectScenario();
+ }
+ function undoRepairs(){
+  draft=undo.draft;
+  originalIds=undo.originalIds;
+  changed();
+  inspectScenario();
+ }
+ function trackRows(){
   rowKeys=draft.config.map(()=>rowKey());
   originalIds=new Map(rowKeys.map((key,i)=>[key,draft.config[i].id]));
+ }
+ function reset(source){
+  clearRepairs();
+  draft=newDraft(source);
+  trackRows();
   diagnostics=null;
   invalid=new Set();
   review=null;
   preview=null;
   importError='';
  }
- function changed(){review=null;preview=null;diagnostics=null;importError='';onDirty(true)}
+ function changed(){clearRepairs();review=null;preview=null;diagnostics=null;importError='';onDirty(true)}
  function inspectScenario(){
   diagnostics=checkScenario(draft,model.config,originalIds,rowKeys);
  }
@@ -68,7 +102,17 @@
  }
  $: groups=catalogGroups(physicalTest?model.items.filter(x=>x.header||isTestTemplate(x)):model.items);
  $: if(model!==lastModel){lastModel=model;reset(model)}
- function add(e){const template=model.items.find(x=>String(x.num)===e.currentTarget.value);if(template&&template.num&&(!physicalTest||(isTestTemplate(template)&&draft.config.length===3))){draft.config=[...draft.config,createItem(template,draft.config)];rowKeys=[...rowKeys,rowKey()];changed()}choice=''}
+ function add(e){
+  const template=model.items.find(x=>String(x.num)===e.currentTarget.value);
+  if(template?.num&&(!physicalTest||(isTestTemplate(template)&&draft.config.length===3))){
+   const item=createItem(template,draft.config),key=rowKey();
+   draft.config=[...draft.config,item];
+   rowKeys=[...rowKeys,key];
+   if(![...originalIds.values()].includes(item.id))originalIds=new Map(originalIds).set(key,item.id);
+   changed();
+  }
+  choice='';
+ }
  function edit(i,item){draft.config=draft.config.map((x,j)=>j===i?item:x);changed()}
  function remove(i){if(physicalTest&&isTestBase(draft.config[i].id))return;draft.config=draft.config.filter((_,j)=>j!==i);validity(rowKeys[i],true);rowKeys=rowKeys.filter((_,j)=>j!==i);changed()}
  function download(){try{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([exportConfig(draft.config,draft.scenario)],{type:'application/json'}));a.href=url;a.download='export.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){importError=e.message}}
@@ -82,7 +126,7 @@
    const data=importConfig(await file.text());
    if(source!==model||busy||!confirm('Заменить черновик данными из файла? Записи на устройство не будет.'))return;
    draft.config=data.config;draft.scenario=data.scenario;
-   rowKeys=draft.config.map(()=>rowKey());originalIds=new Map();invalid=new Set();changed();
+   trackRows();invalid=new Set();changed();
   }catch(e){importError=e.message}
   finally{reading=false}
  }
@@ -96,7 +140,17 @@
 <Panel title="Сценарии">
  <textarea bind:this={editor} class="scenario" class:bounded={!physicalTest&&!readOnly} aria-label="Сценарии" rows={draft.scenario.split('\n').length+1} bind:value={draft.scenario} readonly={physicalTest&&readOnly} on:input={changed} spellcheck="false"></textarea>
  {#if !physicalTest&&!readOnly&&!review}
-  <button type="button" class="check-scenario" disabled={busy||reading} on:click={inspectScenario}>Проверить сценарий</button>
+  <div class="scenario-tools">
+   <button type="button" disabled={busy||reading} on:click={inspectScenario}>Проверить сценарий</button>
+   {#if renamed}
+    <button type="button" aria-haspopup="dialog" disabled={busy||reading||invalid.size>0} on:click={propose}>Исправить ссылки</button>
+   {/if}
+   {#if undo}
+    <span role="status">Заменено ссылок — {undo.count}</span>
+    <button type="button" disabled={busy||reading} on:click={undoRepairs}>Отменить замены</button>
+   {/if}
+  </div>
+  {#if repairError}<p role="alert" class="error">{repairError}</p>{/if}
   {#if diagnostics}<ScenarioDiagnostics result={diagnostics} onJump={jump} busy={busy||reading}/>{/if}
  {/if}
  {#if physicalTest}<p class="hint">Испытание: разрешён только сценарий vbtn34 → vout43 (123/45). Изменяйте его отдельно от элементов. Для удаления восстановите один пробел.</p><button disabled={readOnly||busy} on:click={()=>{draft.scenario=TEST_SCENARIO;changed()}}>Вставить тестовый сценарий</button> <button disabled={readOnly||busy} on:click={()=>{draft.scenario=' ';changed()}}>Удалить тестовый сценарий</button>{/if}</Panel>
@@ -127,8 +181,12 @@
 {#if preview&&!physicalTest&&!readOnly}
  <DraftPreview {preview} onClose={()=>preview=null}/>
 {/if}
+{#if repairs&&!physicalTest&&!readOnly}
+ <ReferenceRepair plan={repairs} {busy} onApply={applyRepairs} onClose={()=>repairs=null}/>
+{/if}
 <style>
- .check-scenario{margin-top:8px;min-height:44px}
+ .scenario-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+ .scenario-tools button{min-height:44px}
  .scenario.bounded{max-height:55vh}
  .actions button,.actions .file-button{height:auto;min-height:44px}
  .actions button.check{background:#116964;color:white;border-color:#116964}

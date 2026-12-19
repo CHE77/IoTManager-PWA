@@ -13,6 +13,22 @@ WebSocket text commands `command|JSON`, reply binary `txresp|0012|JSON`. Errors 
 
 Preparation is in memory and connection-scoped, expires after 60 seconds. Commit requires unchanged revision. Server computes layout and compares supplied layout; malformed content and duplicate IDs rejected. Receipt digest covers prepared request (or undo request), not a digital signature. Snapshot is authoritative; the three exports are derived. Last 64 receipts are retained. Undo covers config/layout/scenario only. HTTP reads expose committed snapshot. Legacy WS writes remain for comparison with original UI; their compatibility does not add transaction capabilities to physical ESP.
 
+## I4 reviewed reference repairs in client.11
+
+Rename an item in the Web Lab editor and choose **Исправить ссылки**.
+Review each old and new ID, scenario line numbers and affected Loging
+items. Select the groups to change and confirm the draft edit. Undo is
+available until the next edit. Saving still uses the separate transaction
+review and confirmation. The editor never executes a scenario.
+
+The plan follows editor row keys. An import starts fresh associations.
+A second rename starts at the last accepted replacement. Swaps, chains,
+reused or reserved names and invalid scenario identifiers require manual
+review. Skipped text or incomplete parsing prevents a partial repair.
+Only recognized item tokens and exact Loging.logid values are changed.
+Comments, strings, method names, system calls, line endings and extension
+fields are preserved. Check network IDs and other module references manually.
+
 ## I3 local scenario diagnostics in client.10
 
 In the Web Lab editor, use **Проверить сценарий** or review a changed
