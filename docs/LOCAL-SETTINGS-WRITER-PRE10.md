@@ -184,8 +184,20 @@ ArduinoJson/src. Without that dependency the runner reports a skip.
 Requesting --case local_settings_backend explicitly requires the library.
 
 Both installed Xtensa compilers passed syntax-only checks of Main.cpp
-and RpcSettingsBackend.cpp with and without the two test flags. E1 has
-no linked firmware or hardware evidence yet. On backed-up test hardware
-use a local firmware-only upload. Check the single boot line, authenticated
-save, /info, heartbeat, identity after a normal reboot, heap minimum,
-largest block and watchdog. Verify SoftRTC separately.
+and RpcSettingsBackend.cpp with and without the two test flags.
+
+### E1 hardware follow-up (owner report, 2026-12-19)
+
+ESP8266 esp8266_4mb, 98aafa1e4079-dirty, pre.10, firmware 500, web 502.
+The owner reported READY, a local rename with COMMITTED_VERIFIED, an
+ordinary reboot and another READY. The PWA received a fresh /info with
+the new name, the same device ID, Extended version and Git revision.
+Heartbeat and widget counts were present. Remote administration stayed
+disabled. Free heap was 30480 B at scenario load and 25000 / 24936 B
+in two heartbeat snapshots. These samples do not establish a minimum.
+
+The two PWA snapshots are 60 seconds apart and uptime also increased
+by 60 seconds (326 to 386). They do not independently bracket the reported
+restart. A fresh /info with the saved name and a low uptime immediately
+after startup would tie the observations together. ESP32, SoftRTC DST,
+minimum heap, watchdog under load and interrupted writes remain unverified.
