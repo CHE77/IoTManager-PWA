@@ -173,16 +173,16 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   assert.equal((await feed.expect('active')).mode,'configIndex');
   assert.ok(await primary.evaluate('!document.querySelector("#draft-name")'));
   await summary.click('Получить сводку');
-  await summary.shows('Поколение 2');
+  await summary.shows('Поколение 3');
   for (const width of [360,768,1366]) {
     await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
     assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
-    assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".manifest dd")].map(e=>parseInt(e.innerText))'),
-      [152,107,50,191,23,523]);
+    assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".manifest dd")].map(e=>e.textContent)'),
+      [152,107,307,811,23,1400].map(n=>n.toLocaleString('ru-RU')+' Б'));
     assert.ok(await summary.evaluate('!document.querySelector(".settings-safe")'));
   }
   await summary.click('Обновить сводку');
-  await summary.shows('Поколение 2');
+  await summary.shows('Поколение 3');
   await revoke(primary,feed);
   await summary.shows('Доступ отозван');
   assert.ok(await summary.evaluate('!document.querySelector(".manifest")'));
@@ -194,7 +194,7 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await feed.expect('approving');
   assert.equal((await feed.expect('active')).mode,'catalog');
   await summary.click('Получить каталоги');
-  await summary.shows('Поколение 2 · Оба каталога проверены');
+  await summary.shows('Поколение 3 · Оба каталога проверены');
   await summary.shows('VButton');
   for (const width of [360,768,1366]) {
     await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
@@ -212,6 +212,35 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await summary.shows('Доступ отозван');
   assert.ok(await summary.evaluate('!document.querySelector(".catalogs")'));
   console.log('I6 browser passed: catalogs, search, refresh, mobile and revoke');
+  await primary.click('Элементы и виджеты');
+  await feed.expect('starting');
+  assert.equal((await feed.expect('pending')).mode,'bindings');
+  await primary.click('Разрешить привязки');
+  await feed.expect('approving');
+  assert.equal((await feed.expect('active')).mode,'bindings');
+  await summary.click('Получить привязки');
+  await summary.shows('Поколение 3 · Элементов — 4 · Виджетов — 4');
+  for (const width of [360,768,1366]) {
+    await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".binding strong")].map(e=>e.innerText)'),
+      ['t1','switch1','trend','aux']);
+    assert.ok(await summary.evaluate('!document.querySelector(".binding button,.binding input,.settings-safe,.catalogs")'));
+  }
+  const filter = i => summary.evaluate('(()=>{const s=document.querySelector(".bindings select");s.selectedIndex='+i+';s.dispatchEvent(new Event("change"))})()');
+  await filter(2);
+  await summary.shows('Дата графика · trend-date');
+  assert.equal(await summary.evaluate('document.querySelectorAll(".binding").length'),1);
+  await filter(3);
+  await summary.shows('aux');
+  assert.ok(await summary.evaluate('!document.querySelector(".binding code")'));
+  await summary.click('Обновить привязки');
+  await summary.shows('switch1');
+  assert.ok(await summary.evaluate('!document.body.innerText.includes("not-exported")'));
+  await revoke(primary,feed);
+  await summary.shows('Доступ отозван');
+  assert.ok(await summary.evaluate('!document.querySelector(".bindings")'));
+  console.log('I7 browser passed: per-tab bindings, hidden item, chart date, refresh and revoke');
 }
 
 export async function checkPwa(project,owner,reader) {

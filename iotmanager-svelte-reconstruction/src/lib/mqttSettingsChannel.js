@@ -1,4 +1,4 @@
-import {createSettingsSafeReader,createConfigIndexReader,createCatalogReader} from './mqttSettingsSafe.js';
+import {createSettingsSafeReader,createConfigIndexReader,createCatalogReader,createBindingsReader} from './mqttSettingsSafe.js';
 
 // G5 record adapter for an independently authenticated, short-lived session.
 // Each direction has one dedicated, non-extractable AES-GCM key per session.
@@ -54,7 +54,8 @@ export function createSettingsChannel(currentSession) {
     }
     return peer !== null;
   }
-  const createReader = identity.document==='catalog' ? createCatalogReader :
+  const createReader = identity.document==='bindings' ? createBindingsReader :
+    identity.document==='catalog' ? createCatalogReader :
     index ? createConfigIndexReader : createSettingsSafeReader;
   reader = createReader(() => active() ? identity : null);
   if (!reader || !peer) return null;

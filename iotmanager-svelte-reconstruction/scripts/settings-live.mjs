@@ -81,7 +81,8 @@ function deviceEvent(run, line) {
 const modes = [
   {mode:'settingsSafe',start:'start',approve:'approve',flag:'--live',action:'A'},
   {mode:'configIndex',start:'start-index',approve:'approve-index',flag:'--index',action:'I'},
-  {mode:'catalog',start:'start-catalog',approve:'approve-catalog',flag:'--catalog',action:'C'}
+  {mode:'catalog',start:'start-catalog',approve:'approve-catalog',flag:'--catalog',action:'C'},
+  {mode:'bindings',start:'start-bindings',approve:'approve-bindings',flag:'--bindings',action:'B'}
 ];
 async function start(spec) {
   const run = {epoch: ++epoch, mode:spec.mode, spec, socket: tls.connect({host,port:tcp,...credentials('device')})};
@@ -215,7 +216,7 @@ async function listen(role, readerUrl = '') {
     }
     if (req.method !== 'POST' || req.headers.origin !== origin ||
         req.headers['x-lab'] !== 'settings' || req.headers['transfer-encoding']) return send(403);
-    const match = /^\/(start|start-index|start-catalog|approve|approve-index|approve-catalog|deny|revoke|reserve|read|snapshot|rename|receipt)\/(\d+)$/.exec(req.url);
+    const match = /^\/(start|start-index|start-catalog|start-bindings|approve|approve-index|approve-catalog|approve-bindings|deny|revoke|reserve|read|snapshot|rename|receipt)\/(\d+)$/.exec(req.url);
     if (!match || (role === 'reader') !== ['reserve','read'].includes(match[1])) return send(403);
     if (match[2] !== String(epoch) || !pages.owner.size) return send(409);
     const action = match[1];

@@ -1,5 +1,6 @@
 import {inspectDeviceName} from './settingsName.js';
-import {catalogFields,validCatalogRequest} from './mqttCatalog.js';
+import {catalogFields,validPageRequest} from './mqttCatalog.js';
+import {bindingFields} from './mqttBindings.js';
 
 // G4 inner messages. A trusted channel must authenticate both the exact topic
 // and the bytes. Never pass these plaintext messages to mqtt.publish().
@@ -31,7 +32,8 @@ async function projection(bytes,document,request) {
   const json = bytes.subarray(headerSize);
   const text = decoder.decode(json);
   const data = JSON.parse(text);
-  const safe = document==='catalog' ? catalogFields(data,request) :
+  const safe = document==='bindings' ? bindingFields(data,request) :
+    document==='catalog' ? catalogFields(data,request) :
     document==='configIndex' ? indexFields(data) : settingsFields(data);
   // All projections emit compact JSON in exact field order. Reject duplicate
   // keys, extra fields, alternate spellings and trailing data.
@@ -55,6 +57,10 @@ export function createConfigIndexReader(currentSession) {
 
 export function createCatalogReader(currentSession) {
   return createReader(currentSession,'catalog',3);
+}
+
+export function createBindingsReader(currentSession) {
+  return createReader(currentSession,'bindings',4);
 }
 
 function createReader(currentSession,document,operation) {
@@ -83,13 +89,13 @@ function createReader(currentSession,document,operation) {
   function begin(sequence,page,generation) {
     if (!active() || pending || !Number.isInteger(sequence) ||
         sequence <= last || sequence > 0xffffffff) return null;
-    const catalog = document==='catalog';
-    if (catalog ? !validCatalogRequest(page,generation) : page!==undefined || generation!==undefined) return null;
-    const bytes = new Uint8Array(catalog ? 12 : 6);
+    const paged = document==='catalog' || document==='bindings';
+    if (paged ? !validPageRequest(page,generation) : page!==undefined || generation!==undefined) return null;
+    const bytes = new Uint8Array(paged ? 12 : 6);
     bytes.set([1,operation]);
     const view = new DataView(bytes.buffer);
     view.setUint32(2, sequence, false);
-    if (catalog) {
+    if (paged) {
       view.setUint32(6,generation,false);
       view.setUint16(10,page,false);
     }

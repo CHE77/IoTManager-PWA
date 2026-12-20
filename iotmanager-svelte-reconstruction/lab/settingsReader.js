@@ -1,5 +1,6 @@
 import {createSettingsChannel} from '../src/lib/mqttSettingsChannel.js';
 import {readCatalog} from '../src/lib/mqttCatalog.js';
+import {readBindings} from '../src/lib/mqttBindings.js';
 import {identity} from './settingsFixture.js';
 import {root, labRoutes} from './settingsRoutes.js';
 
@@ -58,7 +59,8 @@ export function createLabReader(scope, expiresAt, send = fetch) {
     if (!active() || !channel || busy) return null;
     busy = true;
     try {
-      const result = mode==='catalog' ? await readCatalog(exchange,active) : await exchange();
+      const result = mode==='bindings' ? await readBindings(exchange,active) :
+        mode==='catalog' ? await readCatalog(exchange,active) : await exchange();
       return active() ? result : null;
     } catch {
       return null;

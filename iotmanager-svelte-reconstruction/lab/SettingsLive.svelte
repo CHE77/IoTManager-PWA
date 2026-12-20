@@ -5,6 +5,7 @@
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
  import ConfigManifest from './ConfigManifest.svelte';
  import Catalogs from './Catalogs.svelte';
+ import Bindings from './Bindings.svelte';
  import NameDraft from './NameDraft.svelte';
  import OwnerName from './OwnerName.svelte';
 
@@ -30,6 +31,10 @@
  let mode;
  $: indexOnly=mode==='configIndex';
  $: catalog=mode==='catalog';
+ $: bindings=mode==='bindings';
+ $: approval=bindings?['approve-bindings','Разрешить привязки']:
+    catalog?['approve-catalog','Разрешить каталоги']:
+    indexOnly?['approve-index','Разрешить сводку']:['approve','Разрешить чтение'];
  $: timed = ['pending','approving','active'].includes(stage);
 
  async function request(action, id) {
@@ -71,7 +76,7 @@
 <svelte:head><title>{owner ? 'Владелец' : 'Чтение настроек'} · IoT Manager</title></svelte:head>
 <header><strong>IoT Manager</strong><span>Локальный стенд MQTT</span></header>
 <main>
- <h1>{owner ? 'Разрешение владельца' : catalog ? 'Каталоги контроллера' : indexOnly ? 'Сводка конфигурации' : 'Чтение настроек'}</h1>
+ <h1>{owner ? 'Разрешение владельца' : bindings ? 'Элементы и виджеты' : catalog ? 'Каталоги контроллера' : indexOnly ? 'Сводка конфигурации' : 'Чтение настроек'}</h1>
  <p>Тестовый ESP8266 · пользователь <bdi>reader_1</bdi></p>
  <section class="panel session" aria-label="Состояние сессии">
   <div class="row">
@@ -82,19 +87,21 @@
    <progress max="60" value={seconds} aria-label="Осталось секунд"></progress>
   {/if}
   {#if owner}
-   {#if catalog}
+   {#if bindings}
+    <p>Клиент увидит ID и типы настроенных элементов, их виджеты и названия вкладок. Показания, сценарий и параметры модулей останутся на контроллере.</p>
+   {:else if catalog}
     <p>Клиент увидит типы и идентификаторы доступных модулей и виджетов. Настройки, сценарий и параметры экземпляров останутся на контроллере.</p>
    {:else if indexOnly}
     <p>Клиент увидит номер поколения и размеры пяти документов. Содержимое документов и настройки останутся на контроллере.</p>
    {:else if timed}
     <p>Клиент сможет прочитать только имя и часовой пояс.</p>
    {:else}
-    <p>Выберите одну сессию для чтения имени и часового пояса, размеров документов или каталогов.</p>
+    <p>Выберите, какие данные сможет прочитать клиент. Каждое разрешение действует только в своей сессии.</p>
    {/if}
    <p>На решение и чтение даётся 60 секунд. Закрытие последней вкладки владельца завершает сессию.</p>
    <div class="actions">
     {#if stage === 'pending'}
-     <button disabled={busy || !seconds} on:click={() => decide(catalog?'approve-catalog':indexOnly?'approve-index':'approve')}>{catalog?'Разрешить каталоги':indexOnly?'Разрешить сводку':'Разрешить чтение'}</button>
+     <button disabled={busy || !seconds} on:click={() => decide(approval[0])}>{approval[1]}</button>
      <button class="secondary" disabled={busy || !seconds} on:click={() => decide('deny')}>Отклонить</button>
     {:else if stage === 'active' || stage === 'approving'}
      <button class="stop" disabled={busy} on:click={() => decide('revoke')}>Отозвать доступ</button>
@@ -103,6 +110,7 @@
       <button disabled={busy} on:click={() => decide('start')}>{epoch ? 'Новая сессия' : 'Начать сессию'}</button>
       <button class="secondary" disabled={busy} on:click={() => decide('start-index')}>Сводка конфигурации</button>
       <button class="secondary" disabled={busy} on:click={() => decide('start-catalog')}>Каталоги модулей и виджетов</button>
+      <button class="secondary" disabled={busy} on:click={() => decide('start-bindings')}>Элементы и виджеты</button>
      {:else}
       <p>Достигнут лимит сессий. Перезапустите стенд.</p>
      {/if}
@@ -121,6 +129,10 @@
    {#key epoch}<OwnerName {epoch} bind:pendingId/>{/key}
   {:else if pendingId}
    <p role="status">Результат сохранения неизвестен. Проверьте его в следующей сессии в этой вкладке.</p>
+  {/if}
+ {:else if bindings}
+  {#if transport && seconds}
+   {#key transport}<Bindings {transport}/>{/key}
   {/if}
  {:else if catalog}
   {#if transport && seconds}
