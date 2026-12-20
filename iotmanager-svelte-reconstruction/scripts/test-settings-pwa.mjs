@@ -89,6 +89,10 @@ async function connect(app,client) {
   assert.equal(String(payload),'HELLO');
   assert.equal(packet.retain,false);
   await app.shows('MQTT · Подключено');
+  assert.ok(await app.evaluate('document.querySelector("#connection-settings").hidden&&document.querySelector("#device-details").hidden'));
+  assert.ok(await app.evaluate('!document.body.innerText.includes("Пароль")&&document.querySelector(".overview").contains(document.activeElement)'));
+  await app.click('Сведения');
+  await app.shows('Сведения о контроллере');
 }
 
 async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
@@ -135,8 +139,12 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await second.shows('Ваш вариант не записан');
   await revoke(primary,feed);
 
+  await app.click('Подключение');
+  await app.shows('Прямое подключение MQTT');
+  assert.ok(await app.evaluate('!document.querySelector("input[type=password]").value'));
   await app.click('Отключить');
   await app.shows('MQTT · Отключено');
+  assert.ok(await app.evaluate('!document.querySelector("#connection-settings").hidden&&!document.querySelector(".overview")'));
   // Simulate a broker with an older retained publication between connections.
   await publish(before);
   const restarted = await begin(primary,feed,2);
@@ -155,6 +163,8 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   }
   await client.publishAsync(root+'/config',JSON.stringify({name:'third',order:3,widget:'anydata',topic:root+'/third',page:'Сад'}));
   await app.shows('third');
+  await app.click('Сведения');
+  await checkOverview(app);
   await checkTabMenu(app,'Сад','third');
   await changeOrder(app,'second');
   await app.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="second"','Classic order');
@@ -267,6 +277,35 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await summary.shows('Доступ отозван');
   assert.ok(await summary.evaluate('!document.querySelector(".bindings")'));
   console.log('I7 browser passed: per-tab bindings, hidden item, chart date, refresh and revoke');
+}
+
+async function checkOverview(app) {
+  const select='document.querySelector(".overview select")';
+  const switchTo=async device=>{
+    await app.evaluate('(()=>{const s='+select+';s.value='+JSON.stringify(device)+';s.dispatchEvent(new Event("change"))})()');
+    assert.equal(await app.evaluate(select+'.value'),device);
+  };
+  assert.equal(await app.evaluate(select+'.value'),id);
+  assert.ok(await app.evaluate(select+'.selectedOptions[0].textContent.includes('+JSON.stringify(changed)+')'));
+  assert.ok(await app.evaluate('!document.body.innerText.includes("Сведения о контроллере")'));
+  for(const width of [320,360,768,1366]){
+    await app.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await app.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.ok(await app.evaluate('document.querySelector(".dashboard-grid .widget").getBoundingClientRect().bottom<=innerHeight'));
+  }
+  await app.click('Подключение');
+  await app.shows('Пароль');
+  await app.click('Подключение');
+  assert.ok(await app.evaluate('document.querySelector("#connection-settings").hidden'));
+  await switchTo('legacy');
+  assert.ok(await app.evaluate('!document.querySelector(".dashboard-grid,header .menu-toggle")'));
+  await switchTo(id);
+  await app.shows('third');
+  await app.click('Локальная сеть');
+  await app.click('Вернуться к MQTT');
+  await app.shows('third');
+  assert.equal(await app.evaluate(select+'.value'),id);
+  assert.ok(await app.evaluate('document.querySelector("#connection-settings").hidden'));
 }
 
 async function changeOrder(page,id) {
