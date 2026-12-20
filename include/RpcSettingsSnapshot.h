@@ -40,14 +40,27 @@ struct ConfigIndex {
 };
 
 // Page zero returns counts. Then items followed by widgets, one per page.
-// Only public template identifiers, never an item's actual configuration.
-struct CatalogPage {
+struct PageCounts {
     static constexpr uint16_t limit = 128;
     uint32_t generation = 0;
     uint16_t items = 0, widgets = 0;
+};
+
+struct CatalogPage : PageCounts {
     char id[41] = {};    // item.id or widget.name
     char kind[41] = {};  // item.subtype or widget.widget
     char type[17] = {};  // item.type
+};
+
+// Dedicated projection. A provider must strip the exact device root and
+// validate the local topic before returning its final segment.
+struct BindingPage : PageCounts {
+    char id[46] = {};    // item ID, or local layout ID including optional -date
+    char subtype[41] = {};
+    char name[41] = {};  // template name, nil for hidden items
+    char widget[41] = {};
+    char tab[49] = {};
+    bool date = false;   // non-bar chart requiring its companion
 };
 
 // Internal, nonzero handles issued by the trusted adapter. Never decode these
@@ -74,8 +87,10 @@ struct ReadGrant {
     bool settingsSafe = false;
     bool configIndex = false;
     bool catalog = false;
+    bool bindings = false;
     Operation operation() const {
-        if (settingsSafe + configIndex + catalog != 1) return Operation::Unknown;
+        if (settingsSafe + configIndex + catalog + bindings != 1) return Operation::Unknown;
+        if (bindings) return Operation::ReadBindings;
         if (catalog) return Operation::ReadCatalog;
         return configIndex ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe;
     }
@@ -139,6 +154,7 @@ struct ReadAuthority {
     virtual ReadState current() = 0;
     virtual bool measureConfig(ConfigIndex&) { return false; }
     virtual bool catalogPage(uint16_t, CatalogPage&) { return false; }
+    virtual bool bindingPage(uint16_t, BindingPage&) { return false; }
 protected:
     ~ReadAuthority() = default;
 };

@@ -458,37 +458,61 @@ static Result finishProjection(const JsonDocument& safe, size_t limit, SettingsS
     return Result::Allow;
 }
 
-static Result readCatalog(ReadAuthority& authority, const Context& evidence, SessionLease& lease,
-                          uint64_t nowMs, const ReadRequest& request, SettingsSafe& output) {
-    if ((request.page == 0) != (request.generation == 0) || request.page > 2*CatalogPage::limit)
+static bool projectEntry(JsonObject entry, const CatalogPage& row, bool item) {
+    if (!publicIdentifier(row.id) || !publicIdentifier(row.kind)) return false;
+    if (item) {
+        if (!publicIdentifier(row.type)) return false;
+        entry["id"] = static_cast<const char*>(row.id);
+        entry["subtype"] = static_cast<const char*>(row.kind);
+        entry["type"] = static_cast<const char*>(row.type);
+    } else {
+        entry["name"] = static_cast<const char*>(row.id);
+        entry["widget"] = static_cast<const char*>(row.kind);
+    }
+    return true;
+}
+
+static bool projectEntry(JsonObject entry, const BindingPage& row, bool item) {
+    if (!publicIdentifier(row.id) || !publicIdentifier(row.name)) return false;
+    entry["id"] = static_cast<const char*>(row.id);
+    if (item) {
+        if (strlen(row.id)>40 || !publicIdentifier(row.subtype)) return false;
+        entry["subtype"] = static_cast<const char*>(row.subtype);
+        entry["widget"] = static_cast<const char*>(row.name);
+    } else {
+        const size_t n = strnlen(row.tab,sizeof(row.tab));
+        if (n == sizeof(row.tab) || (n && !validDeviceName(row.tab,n)) ||
+            !publicIdentifier(row.widget) || !strcmp(row.name,"nil") || !strcmp(row.widget,"nil") ||
+            (row.date && strcmp(row.widget,"chart"))) return false;
+        entry["name"] = static_cast<const char*>(row.name);
+        entry["widget"] = static_cast<const char*>(row.widget);
+        entry["tab"] = static_cast<const char*>(row.tab);
+        entry["date"] = row.date;
+    }
+    return true;
+}
+
+template<class Row>
+static Result readPage(ReadAuthority& authority, const Context& evidence, SessionLease& lease,
+                       uint64_t nowMs, const ReadRequest& request, SettingsSafe& output,
+                       bool (ReadAuthority::*provide)(uint16_t,Row&)) {
+    if ((request.page == 0) != (request.generation == 0) || request.page > 2*PageCounts::limit)
         return Result::InvalidRequest;
-    const auto auth = consumeRead(Operation::ReadCatalog,evidence,request.delivery,lease,nowMs,request.sequence);
+    const auto auth = consumeRead(request.operation,evidence,request.delivery,lease,nowMs,request.sequence);
     if (auth != Result::Allow) return auth;
-    CatalogPage row;
-    if (!authority.catalogPage(request.page,row) || !row.generation ||
-        row.items > CatalogPage::limit || row.widgets > CatalogPage::limit)
+    Row row;
+    if (!(authority.*provide)(request.page,row) || !row.generation ||
+        row.items > PageCounts::limit || row.widgets > PageCounts::limit)
         return Result::Unavailable;
     if (request.page && request.generation != row.generation) return Result::RevisionConflict;
     if (request.page > row.items + row.widgets) return Result::InvalidRequest;
-    StaticJsonDocument<JSON_OBJECT_SIZE(5)+JSON_OBJECT_SIZE(3)> safe;
+    StaticJsonDocument<JSON_OBJECT_SIZE(5)+JSON_OBJECT_SIZE(5)> safe;
     safe["generation"] = row.generation;
     safe["page"] = request.page;
     safe["items"] = row.items;
     safe["widgets"] = row.widgets;
-    if (request.page) {
-        if (!publicIdentifier(row.id) || !publicIdentifier(row.kind)) return Result::Unavailable;
-        JsonObject entry = safe.createNestedObject("entry");
-        const CatalogPage& fields = row;
-        if (request.page <= row.items) {
-            if (!publicIdentifier(row.type)) return Result::Unavailable;
-            entry["id"] = static_cast<const char*>(fields.id);
-            entry["subtype"] = static_cast<const char*>(fields.kind);
-            entry["type"] = static_cast<const char*>(fields.type);
-        } else {
-            entry["name"] = static_cast<const char*>(fields.id);
-            entry["widget"] = static_cast<const char*>(fields.kind);
-        }
-    }
+    if (request.page && !projectEntry(safe.createNestedObject("entry"),row,request.page<=row.items))
+        return Result::Unavailable;
     return finishProjection(safe,sizeof(output.json)-1,output);
 }
 
@@ -668,9 +692,12 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     evidence.readScope = state.grant.settingsSafe;
     evidence.configIndexScope = state.grant.configIndex;
     evidence.catalogScope = state.grant.catalog;
+    evidence.bindingsScope = state.grant.bindings;
     Result result;
-    if (request.operation == Operation::ReadCatalog)
-        result = readCatalog(authority_,evidence,lease_,state.nowMs,request,output);
+    if (request.operation == Operation::ReadBindings)
+        result = readPage(authority_,evidence,lease_,state.nowMs,request,output,&ReadAuthority::bindingPage);
+    else if (request.operation == Operation::ReadCatalog)
+        result = readPage(authority_,evidence,lease_,state.nowMs,request,output,&ReadAuthority::catalogPage);
     else if (request.operation == Operation::ReadConfigIndex)
         result = readConfigIndex(authority_,evidence,request.delivery,lease_,state.nowMs,request.sequence,output);
     else

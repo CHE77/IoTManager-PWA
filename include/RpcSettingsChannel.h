@@ -23,7 +23,7 @@ struct EncryptedReply {
 
 // Caller-owned workspace. Keep the projection off the MCU call stack.
 struct Workspace {
-    uint8_t request[protocol::catalogRequestSize] = {};
+    uint8_t request[protocol::pageRequestSize] = {};
     protocol::Reply response;
     void wipe() {
         session_keys::clear(request,sizeof(request));
@@ -45,7 +45,7 @@ Result receive(SettingsReadSession& session,const protocol::Target& target,
     if (frame.delivery != Delivery::NonRetained || !frame.topic || !frame.topicSize ||
         frame.topicSize > protocol::maxTopic || !frame.bytes ||
         (frame.size != protocol::requestSize + overhead &&
-         frame.size != protocol::catalogRequestSize + overhead)) return Result::InvalidRequest;
+         frame.size != protocol::pageRequestSize + overhead)) return Result::InvalidRequest;
     const size_t requestLength = frame.size - overhead;
     const auto active = session.checkBinding(target.binding);
     if (active != Result::Allow) return active;

@@ -30,7 +30,7 @@ def run(name, directory, command):
         ok = ok and (Path(command[-1]) / 'sw.js').is_file()
     summary = [line for line in lines if line.startswith(
         ('Host suites:', 'G6 passed', 'G11 passed', 'G12 settings:', 'H5 passed', 'I5 passed', 'I5 browser passed',
-         'I6 passed', 'I6 browser passed', 'ℹ pass ', '# pass ', 'SKIP '))]
+         'I6 passed', 'I6 browser passed', 'I7 passed', 'I7 browser passed', 'ℹ pass ', '# pass ', 'SKIP '))]
     if not ok:
         summary.append('Run separately in ' + str(directory) + ' — ' + shlex.join(map(str, command)))
     return ok, f'{time.monotonic()-started:.1f}s ' + ' '.join(summary)

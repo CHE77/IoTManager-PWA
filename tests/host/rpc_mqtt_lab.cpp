@@ -12,7 +12,15 @@ namespace {
 const std::string root = "/" + std::string(100,'x') + "/" + std::string(23,'y');
 const char items[] = R"([{"id":"var","subtype":"Variable","type":"Reading"},{"id":"vbtn","subtype":"VButton","type":"Reading"},{"id":"log","subtype":"Loging","type":"Reading"}])";
 const char widgets[] = R"([{"name":"text","widget":"anydata"},{"name":"toggle","widget":"toggle"},{"name":"chart1","widget":"chart"}])";
-constexpr uint32_t generation = 2;
+constexpr uint32_t generation = 3;
+const char config[] = R"([{"id":"t1","subtype":"Variable","widget":"text","page":"Дом","val":23},{"id":"switch1","subtype":"VButton","widget":"toggle","page":"Дом"},{"id":"trend","subtype":"Loging","widget":"chart1","page":"История","logid":"t1"},{"id":"aux","subtype":"Variable","widget":"nil","extra":"not-exported"}])";
+const std::string layout = R"([{"name":"text","widget":"anydata","topic":")" + root + R"(/t1","page":"Дом"},{"name":"toggle","widget":"toggle","topic":")" + root + R"(/switch1","page":"Дом"},{"name":"chart1","widget":"chart","topic":")" + root + R"(/trend","page":"История"},{"name":"inputDate","widget":"input","type":"date","topic":")" + root + R"(/trend-date","page":"История"}])";
+
+bool copyField(char* dst,size_t capacity,const char* value) {
+    if (!value || strlen(value) >= capacity) return false;
+    memcpy(dst,value,strlen(value)+1);
+    return true;
+}
 // G10 uses real elapsed time even while no requests arrive.
 struct LabAuthority : Authority {
     using Clock = std::chrono::steady_clock;
@@ -24,9 +32,7 @@ struct LabAuthority : Authority {
         result.generation = generation;
         result.items = sizeof(items)-1;
         result.widgets = sizeof(widgets)-1;
-        result.config = sizeof(R"([{"subtype":"Variable","id":"t1","widget":"text"}])")-1;
-        const std::string layout = R"([{"name":"text","widget":"anydata","topic":")" +
-            root + R"(/t1","page":"Дом"}])";
+        result.config = sizeof(config)-1;
         result.layout = layout.size();
         result.scenario = sizeof("if onStart then t1 := 0")-1;
         return true;
@@ -42,14 +48,34 @@ struct LabAuthority : Authority {
         const bool module = page <= out.items;
         const JsonObject row = module ? modules[page-1].as<JsonObject>()
             : views[page-1-out.items].as<JsonObject>();
-        auto copy = [](char* dst,size_t capacity,const char* value) {
-            if (!value || strlen(value) >= capacity) return false;
-            memcpy(dst,value,strlen(value)+1);
-            return true;
-        };
-        return copy(out.id,sizeof(out.id),row[module?"id":"name"]) &&
-            copy(out.kind,sizeof(out.kind),row[module?"subtype":"widget"]) &&
-            (!module || copy(out.type,sizeof(out.type),row["type"]));
+        return copyField(out.id,sizeof(out.id),row[module?"id":"name"]) &&
+            copyField(out.kind,sizeof(out.kind),row[module?"subtype":"widget"]) &&
+            (!module || copyField(out.type,sizeof(out.type),row["type"]));
+    }
+    bool bindingPage(uint16_t page, BindingPage& out) override {
+        if (!state.grant.bindings) return false;
+        StaticJsonDocument<2048> instances, views;
+        if (deserializeJson(instances,config) || deserializeJson(views,layout.c_str())) return false;
+        out.generation = generation;
+        out.items = instances.size();
+        out.widgets = views.size();
+        if (!page || page > out.items + out.widgets) return true;
+        if (page <= out.items) {
+            const JsonObject row = instances[page-1].as<JsonObject>();
+            return copyField(out.id,sizeof(out.id),row["id"]) &&
+                copyField(out.subtype,sizeof(out.subtype),row["subtype"]) &&
+                copyField(out.name,sizeof(out.name),row["widget"]);
+        }
+        const JsonObject row = views[page-1-out.items].as<JsonObject>();
+        const std::string topic = row["topic"] | "";
+        const std::string prefix = root + "/";
+        if (topic.compare(0,prefix.size(),prefix) || topic.find('/',prefix.size())!=std::string::npos)
+            return false;
+        out.date = row["widget"]=="chart" && row["type"]!="bar";
+        return copyField(out.id,sizeof(out.id),topic.c_str()+prefix.size()) &&
+            copyField(out.name,sizeof(out.name),row["name"]) &&
+            copyField(out.widget,sizeof(out.widget),row["widget"]) &&
+            copyField(out.tab,sizeof(out.tab),row["page"]);
     }
     ReadState current() override {
         if (live) state.nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -124,8 +150,10 @@ struct Pipe : Client {
 int main(int argc,char** argv) {
     const bool index = argc == 3 && !strcmp(argv[2],"--index");
     const bool catalog = argc == 3 && !strcmp(argv[2],"--catalog");
-    const bool settings = !index && !catalog;
-    const bool live = index || catalog || (argc == 3 && !strcmp(argv[2],"--live"));
+    const bool bindings = argc == 3 && !strcmp(argv[2],"--bindings");
+    const bool paged = catalog || bindings;
+    const bool settings = !index && !paged;
+    const bool live = index || paged || (argc == 3 && !strcmp(argv[2],"--live"));
     assert(argc == 2 || live);
     const int epoch = std::atoi(argv[1]);
     assert(epoch >= 1 && epoch <= (live ? 192 : 21));
@@ -144,6 +172,7 @@ int main(int argc,char** argv) {
     authority.state.grant.configIndex = index;
     authority.state.grant.settingsSafe = settings;
     authority.state.grant.catalog = catalog;
+    authority.state.grant.bindings = bindings;
     authority.state.binding.session = epoch;
     SettingsReadSession session(authority,authority.owner);
     Pipe pipe;
@@ -154,14 +183,14 @@ int main(int argc,char** argv) {
     target.principal = "reader_1";
     target.binding = authority.state.binding;
     const std::string topic = root + "/rpc/v1/reader_1/" +
-        (catalog ? "catalog/get" : index ? "configIndex/get" : "settingsSafe/get");
-    assert(topic.size() == (catalog ? 153u : index ? 157u : 158u));
+        (bindings ? "bindings/get" : catalog ? "catalog/get" : index ? "configIndex/get" : "settingsSafe/get");
+    assert(topic.size() == (bindings ? 154u : catalog ? 153u : index ? 157u : 158u));
     sc::Workspace work;
     sc::EncryptedReply reply;
     unsigned count = 0;
     mqtt.setServer("fixture.invalid",8883).setCallback([&](char* name,uint8_t* data,unsigned n) {
-        if (live && (topic != name || n != (catalog ? 32u : 26u))) return;
-        assert(topic == name && n == (catalog ? 32u : 26u));
+        if (live && (topic != name || n != (paged ? 32u : 26u))) return;
+        assert(topic == name && n == (paged ? 32u : 26u));
         const auto status = adapter.respond<HostAead>(target,name,data,n,work,reply);
         assert(!reply.size && !reply.topic[0]);
         // G11 accepts opaque browser records through the relay. Rejected
@@ -213,7 +242,7 @@ int main(int argc,char** argv) {
                     end = "CLOSED";
                     break;
                 }
-                if (action == (catalog ? 'C' : index ? 'I' : 'A') && !approved) {
+                if (action == (bindings ? 'B' : catalog ? 'C' : index ? 'I' : 'A') && !approved) {
                     if (!approve()) break;
                     approved = true;
                     std::fprintf(stderr,"READY\n");

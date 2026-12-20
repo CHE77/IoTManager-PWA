@@ -50,7 +50,7 @@ discards the old lists before requesting a new generation.
 The catalog grant is exclusive and uses only `/catalog/get` and
 `/catalog/reply` under the bound principal. A settingsSafe or configIndex
 lease grants no catalog access. The device provider defaults to unavailable.
-The lab's synthetic catalog is generation 2, also used for its I5 sizes.
+The lab's synthetic catalog shares generation 3 with I5 and I7.
 No physical subscription, file reader or remote writer is enabled.
 
 | Inner request field | Bytes | Meaning |
@@ -77,6 +77,40 @@ again and compares its revision before publishing both lists together.
 No partial results survive a failed read. A new attempt starts at zero.
 The 60-second lease still applies to the whole transfer.
 
+## I7 configured items and dashboard bindings
+
+Choose **Элементы и виджеты** and **Разрешить привязки** on the owner page.
+Choose **Получить привязки** on the reader page. Filter locally by tab or
+select **Без виджета**. Changing filters sends no traffic. Refresh starts
+a fresh read. The view is cleared on expiry, revoke and owner disconnect.
+
+Bindings have their own grant, owner confirmation and exact routes
+`/bindings/get` and `/bindings/reply`. The operation pair is 4 and 0x84.
+I6 page framing, bounds, sequence, per-page digest and final header check
+apply. An I6 catalog grant does not authorize I7. Page zero counts configured
+items and layout rows, including chart date inputs. The provider must read
+one generation and reject topics outside the exact local device root.
+
+| Entry | Fields in canonical order |
+| --- | --- |
+| Configured item | id, subtype, widget (template name or nil) |
+| Layout row | id (local topic segment), name (template), widget (renderer), tab, date |
+
+Identifiers use the I6 alphabet and limit, with up to 45 bytes for the
+layout ID to accommodate the chart suffix. An empty tab means ungrouped.
+Other tab labels follow the device name rules up to 48 UTF-8 bytes.
+The complete page must still fit in 223 JSON bytes. Oversized pages fail
+without truncation. No values, full topics, scripts or arbitrary modifiers
+are included.
+
+The reader matches unique IDs and template names across the two lists.
+A chart with date set to true also requires an inputDate/input companion
+on the same tab with the ID suffix `-date`. The companion cannot collide
+with a configured ID. Hidden items must have no layout row. Missing, extra,
+duplicate or conflicting bindings discard the entire result.
+The default provider remains unavailable. Only the synthetic loopback
+device supplies these rows. No board subscription or remote writes.
+
 ## Record contract
 
 | Field | Bytes | Meaning |
@@ -86,7 +120,7 @@ The 60-second lease still applies to the whole transfer.
 | Tag | 16 | AES-256-GCM authentication tag |
 
 The request is 26 bytes for settingsSafe and configIndex, or 32 bytes for
-catalog. The largest reply buffer holds 281 bytes before
+catalog and bindings. The largest reply buffer holds 281 bytes before
 MQTT framing. Never assume a 256-byte publish buffer will fit. Authenticate
 the exact MQTT topic bytes as additional data with no terminator. Select
 the direction key locally. Reject unknown and retained deliveries. Never

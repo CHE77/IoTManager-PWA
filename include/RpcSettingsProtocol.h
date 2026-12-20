@@ -16,9 +16,11 @@ constexpr uint8_t get = 1;
 constexpr uint8_t snapshot = 0x81;
 constexpr uint8_t getConfigIndex = 2;
 constexpr uint8_t configIndexSnapshot = 0x82;
-constexpr size_t catalogRequestSize = 12;
+constexpr size_t pageRequestSize = 12;
 constexpr uint8_t getCatalog = 3;
 constexpr uint8_t catalogSnapshot = 0x83;
+constexpr uint8_t getBindings = 4;
+constexpr uint8_t bindingsSnapshot = 0x84;
 
 // Resolve locally from the authenticated session, never from the request.
 struct Target {
@@ -87,7 +89,7 @@ inline Result handle(SettingsReadSession& session,const Target& target,
                      const Incoming& in,Reply& out) {
     out = Reply{};
     if (!in.verified || !target.binding.matches(in.binding)) return Result::Unauthorized;
-    if (!in.bytes || (in.size != requestSize && in.size != catalogRequestSize) ||
+    if (!in.bytes || (in.size != requestSize && in.size != pageRequestSize) ||
         in.bytes[0] != version)
         return Result::InvalidRequest;
     ReadRequest request;
@@ -96,15 +98,20 @@ inline Result handle(SettingsReadSession& session,const Target& target,
     for (size_t i = 2; i < requestSize; ++i)
         request.sequence = (request.sequence << 8) | in.bytes[i];
     if (!request.sequence) return Result::InvalidRequest;
-    if (in.bytes[1] == getCatalog && in.size == catalogRequestSize) {
+    if ((in.bytes[1] == getCatalog || in.bytes[1] == getBindings) && in.size == pageRequestSize) {
         for (size_t i=6; i<10; ++i)
             request.generation = (request.generation << 8) | in.bytes[i];
         request.page = (uint16_t(in.bytes[10]) << 8) | in.bytes[11];
         if ((request.page == 0) != (request.generation == 0) ||
-            request.page > 2*CatalogPage::limit ||
-            !matchRoute(target,in,out.topic,"/catalog/get","/catalog/reply"))
+            request.page > 2*PageCounts::limit)
             return Result::InvalidRequest;
-        request.operation = Operation::ReadCatalog;
+        if (in.bytes[1] == getBindings) {
+            if (!matchRoute(target,in,out.topic,"/bindings/get","/bindings/reply")) return Result::InvalidRequest;
+            request.operation = Operation::ReadBindings;
+        } else {
+            if (!matchRoute(target,in,out.topic,"/catalog/get","/catalog/reply")) return Result::InvalidRequest;
+            request.operation = Operation::ReadCatalog;
+        }
     } else if (in.bytes[1] == getConfigIndex && in.size == requestSize &&
                matchRoute(target,in,out.topic,"/configIndex/get","/configIndex/reply")) {
         request.operation = Operation::ReadConfigIndex;
@@ -119,7 +126,8 @@ inline Result handle(SettingsReadSession& session,const Target& target,
         return result;
     }
     out.bytes[0] = version;
-    out.bytes[1] = request.operation == Operation::ReadCatalog ? catalogSnapshot :
+    out.bytes[1] = request.operation == Operation::ReadBindings ? bindingsSnapshot :
+        request.operation == Operation::ReadCatalog ? catalogSnapshot :
         request.operation == Operation::ReadConfigIndex ? configIndexSnapshot : snapshot;
     for (size_t i = 2; i < requestSize; ++i)
         out.bytes[i] = static_cast<uint8_t>(request.sequence >> (8*(requestSize-1-i)));
