@@ -39,6 +39,17 @@ struct ConfigIndex {
     }
 };
 
+// Page zero returns counts. Then items followed by widgets, one per page.
+// Only public template identifiers, never an item's actual configuration.
+struct CatalogPage {
+    static constexpr uint16_t limit = 128;
+    uint32_t generation = 0;
+    uint16_t items = 0, widgets = 0;
+    char id[41] = {};    // item.id or widget.name
+    char kind[41] = {};  // item.subtype or widget.widget
+    char type[17] = {};  // item.type
+};
+
 // Internal, nonzero handles issued by the trusted adapter. Never decode these
 // from MQTT fields. device identifies the exact profile, prefix and chip ID.
 struct ReadBinding {
@@ -62,6 +73,12 @@ struct ReadGrant {
     ReadRole role = ReadRole::None;
     bool settingsSafe = false;
     bool configIndex = false;
+    bool catalog = false;
+    Operation operation() const {
+        if (settingsSafe + configIndex + catalog != 1) return Operation::Unknown;
+        if (catalog) return Operation::ReadCatalog;
+        return configIndex ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe;
+    }
 };
 
 namespace settings_channel {
@@ -111,6 +128,8 @@ struct ReadRequest {
     Operation operation = Operation::Unknown;
     Delivery delivery = Delivery::Unknown;
     uint32_t sequence = 0;
+    uint32_t generation = 0;
+    uint16_t page = 0;
     bool validEnvelope = false;
 };
 
@@ -119,6 +138,7 @@ struct ReadRequest {
 struct ReadAuthority {
     virtual ReadState current() = 0;
     virtual bool measureConfig(ConfigIndex&) { return false; }
+    virtual bool catalogPage(uint16_t, CatalogPage&) { return false; }
 protected:
     ~ReadAuthority() = default;
 };

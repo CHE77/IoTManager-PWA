@@ -1,7 +1,7 @@
 #pragma once
 
 namespace iotm_rpc {
-enum class Operation { Capabilities, Rename, Unknown, ReadSettingsSafe, ReadConfigIndex };
+enum class Operation { Capabilities, Rename, Unknown, ReadSettingsSafe, ReadConfigIndex, ReadCatalog };
 enum class Result { Allow, Disabled, Unauthorized, InvalidRequest, Expired,
                     Replay, RevisionConflict, Unsupported, Busy, Unavailable };
 
@@ -21,6 +21,7 @@ struct Context {
     bool writerReady = false;
     bool writerBusy = false;
     bool configIndexScope = false;
+    bool catalogScope = false;
 };
 
 inline Result checkEnvelope(const Context& c) {
@@ -44,6 +45,8 @@ inline Result authorize(Operation op, const Context& c) {
             return c.readScope ? Result::Allow : Result::Unauthorized;
         case Operation::ReadConfigIndex:
             return c.configIndexScope ? Result::Allow : Result::Unauthorized;
+        case Operation::ReadCatalog:
+            return c.catalogScope ? Result::Allow : Result::Unauthorized;
         case Operation::Rename:
             if (!c.adminScope) return Result::Unauthorized;
             if (!c.writerReady) return Result::Unsupported;

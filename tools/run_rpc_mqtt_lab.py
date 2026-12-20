@@ -57,7 +57,7 @@ def broker_config(work):
     lines = []
     for role, request, reply in [('device','read','write'),('reader','write','read')]:
         lines.append('user ' + role)
-        for scope in ('settingsSafe','configIndex'):
+        for scope in ('settingsSafe','configIndex','catalog'):
             lines.extend([f'topic {request} {base}{scope}/get', f'topic {reply} {base}{scope}/reply'])
     (work / 'acl').write_text('\n'.join(lines)+'\nuser observer\ntopic readwrite /fixture/health\n')
     (work / 'acl').chmod(0o600)

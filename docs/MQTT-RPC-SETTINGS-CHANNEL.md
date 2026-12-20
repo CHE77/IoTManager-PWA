@@ -40,15 +40,53 @@ It must advance generation even on same-length edits. The projection digest
 only identifies the public metadata. It cannot verify file contents or
 authorize a later write. The lab uses one immutable synthetic generation.
 
+## I6 module and widget catalogs
+
+In the G10/G11 loopback lab, choose **Каталоги модулей и виджетов** and
+**Разрешить каталоги** on the owner page. Select **Получить каталоги** on
+the reader page. The reader can filter the two lists locally. Refresh
+discards the old lists before requesting a new generation.
+
+The catalog grant is exclusive and uses only `/catalog/get` and
+`/catalog/reply` under the bound principal. A settingsSafe or configIndex
+lease grants no catalog access. The device provider defaults to unavailable.
+The lab's synthetic catalog is generation 2, also used for its I5 sizes.
+No physical subscription, file reader or remote writer is enabled.
+
+| Inner request field | Bytes | Meaning |
+| --- | ---: | --- |
+| Version and operation | 2 | 1 and 3 |
+| Sequence | 4 | Same G5 counter, fresh for every page |
+| Generation | 4 | Zero for discovery, then the nonzero generation returned by page zero |
+| Page | 2 | Zero for counts, then one-based entries in order |
+
+All integers use big-endian encoding. The encrypted request is 32 bytes.
+The reply carries operation 0x83 and the usual 38-byte inner header with
+the sequence and SHA-256 of this page's canonical JSON. Each encrypted
+response is at most 281 bytes. JSON fields in order are generation, page,
+items, widgets and, for nonzero pages only, entry. Counts are bounded to
+128 each. Module entries contain id, subtype, type. Widget entries follow
+and contain name, widget. Only ASCII letters, digits, underscores and
+hyphens are allowed in these fields, up to 40 bytes or 16 for type.
+There are no instance parameters, file paths or scripts.
+
+The provider must return a coherent row with matching counts and advance
+generation on any change. The browser checks each authenticated page and
+its digest, rejects duplicate template identities, then reads page zero
+again and compares its revision before publishing both lists together.
+No partial results survive a failed read. A new attempt starts at zero.
+The 60-second lease still applies to the whole transfer.
+
 ## Record contract
 
 | Field | Bytes | Meaning |
 | --- | ---: | --- |
 | Sequence | 4 | Unsigned big-endian G4 sequence, initially positive |
-| Ciphertext | 6 or 39–261 | Complete G4 request or reply |
+| Ciphertext | 6, 12 or 39–261 | Complete request or reply |
 | Tag | 16 | AES-256-GCM authentication tag |
 
-The request is 26 bytes. The largest reply buffer holds 281 bytes before
+The request is 26 bytes for settingsSafe and configIndex, or 32 bytes for
+catalog. The largest reply buffer holds 281 bytes before
 MQTT framing. Never assume a 256-byte publish buffer will fit. Authenticate
 the exact MQTT topic bytes as additional data with no terminator. Select
 the direction key locally. Reject unknown and retained deliveries. Never

@@ -432,6 +432,66 @@ static Result consumeRead(Operation operation, const Context& evidence, Delivery
     return authorize(operation,checked);
 }
 
+template<size_t N>
+static bool publicIdentifier(const char (&value)[N]) {
+    for (size_t i=0; i<N; ++i) {
+        const char c = value[i];
+        if (!c) return i != 0;
+        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+            !(c >= '0' && c <= '9') && c != '_' && c != '-') return false;
+    }
+    return false;
+}
+
+static Result finishProjection(const JsonDocument& safe, size_t limit, SettingsSafe& output) {
+    const size_t length = measureJson(safe);
+    RecoveryStore store;
+    recovery::Digest digest;
+    if (safe.overflowed() || !length || length > limit ||
+        serializeJson(safe,output.json,sizeof(output.json)) != length ||
+        !store.hash(reinterpret_cast<const uint8_t*>(output.json),length,digest)) {
+        output = SettingsSafe{};
+        return Result::Unavailable;
+    }
+    memcpy(output.revision,digest.bytes,sizeof(output.revision));
+    output.length = length;
+    return Result::Allow;
+}
+
+static Result readCatalog(ReadAuthority& authority, const Context& evidence, SessionLease& lease,
+                          uint64_t nowMs, const ReadRequest& request, SettingsSafe& output) {
+    if ((request.page == 0) != (request.generation == 0) || request.page > 2*CatalogPage::limit)
+        return Result::InvalidRequest;
+    const auto auth = consumeRead(Operation::ReadCatalog,evidence,request.delivery,lease,nowMs,request.sequence);
+    if (auth != Result::Allow) return auth;
+    CatalogPage row;
+    if (!authority.catalogPage(request.page,row) || !row.generation ||
+        row.items > CatalogPage::limit || row.widgets > CatalogPage::limit)
+        return Result::Unavailable;
+    if (request.page && request.generation != row.generation) return Result::RevisionConflict;
+    if (request.page > row.items + row.widgets) return Result::InvalidRequest;
+    StaticJsonDocument<JSON_OBJECT_SIZE(5)+JSON_OBJECT_SIZE(3)> safe;
+    safe["generation"] = row.generation;
+    safe["page"] = request.page;
+    safe["items"] = row.items;
+    safe["widgets"] = row.widgets;
+    if (request.page) {
+        if (!publicIdentifier(row.id) || !publicIdentifier(row.kind)) return Result::Unavailable;
+        JsonObject entry = safe.createNestedObject("entry");
+        const CatalogPage& fields = row;
+        if (request.page <= row.items) {
+            if (!publicIdentifier(row.type)) return Result::Unavailable;
+            entry["id"] = static_cast<const char*>(fields.id);
+            entry["subtype"] = static_cast<const char*>(fields.kind);
+            entry["type"] = static_cast<const char*>(fields.type);
+        } else {
+            entry["name"] = static_cast<const char*>(fields.id);
+            entry["widget"] = static_cast<const char*>(fields.kind);
+        }
+    }
+    return finishProjection(safe,sizeof(output.json)-1,output);
+}
+
 static Result readConfigIndex(ReadAuthority& authority, const Context& evidence, Delivery delivery,
                               SessionLease& lease, uint64_t nowMs, uint32_t sequence, SettingsSafe& output) {
     output = SettingsSafe{};
@@ -446,18 +506,7 @@ static Result readConfigIndex(ReadAuthority& authority, const Context& evidence,
     safe["config"] = index.config;
     safe["layout"] = index.layout;
     safe["scenario"] = index.scenario;
-    const size_t length = measureJson(safe);
-    RecoveryStore store;
-    recovery::Digest digest;
-    if (safe.overflowed() || !length || length > 128 ||
-        serializeJson(safe,output.json,sizeof(output.json)) != length ||
-        !store.hash(reinterpret_cast<const uint8_t*>(output.json),length,digest)) {
-        output = SettingsSafe{};
-        return Result::Unavailable;
-    }
-    memcpy(output.revision,digest.bytes,sizeof(output.revision));
-    output.length = length;
-    return Result::Allow;
+    return finishProjection(safe,128,output);
 }
 
 static Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
@@ -491,7 +540,7 @@ static Result checkReadState(const ReadState& state, LocalOwnerAuthority& local,
         !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
         !bound.device || !bound.principal ||
         grant.device != bound.device ||
-        grant.principal != bound.principal || !grant.revision || grant.settingsSafe == grant.configIndex)
+        grant.principal != bound.principal || !grant.revision || grant.operation() == Operation::Unknown)
         return Result::Unauthorized;
     switch (grant.role) {
         case ReadRole::Viewer:
@@ -527,7 +576,7 @@ Result SettingsReadSession::prepare(uint32_t durationMs, ReadConsent& prompt) {
     close();
     if (!lease_.open(state.nowMs,durationMs)) return Result::InvalidRequest;
     consent_.binding = state.binding;
-    consent_.operation = state.grant.configIndex ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe;
+    consent_.operation = state.grant.operation();
     consent_.owner = login.identity;
     consent_.ownerLogin = login.generation;
     consent_.grantRevision = state.grant.revision;
@@ -562,7 +611,7 @@ Result SettingsReadSession::recheck(const ReadState& state) {
     OwnerLogin login;
     Result result = checkReadState(state,local_,login);
     if (result == Result::Allow && (!consent_.binding.matches(state.binding) ||
-        (consent_.operation == Operation::ReadConfigIndex) != state.grant.configIndex ||
+        consent_.operation != state.grant.operation() ||
         !consent_.owner.matches(login.identity) || consent_.ownerLogin != login.generation ||
         consent_.grantRevision != state.grant.revision || consent_.role != state.grant.role))
         result = Result::Unauthorized;
@@ -618,10 +667,14 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     evidence.validEnvelope = request.validEnvelope;
     evidence.readScope = state.grant.settingsSafe;
     evidence.configIndexScope = state.grant.configIndex;
-    const auto result = request.operation == Operation::ReadConfigIndex
-        ? readConfigIndex(authority_,evidence,request.delivery,lease_,state.nowMs,request.sequence,output)
-        : readSettingsSafe(evidence,request.delivery,lease_,
-        state.nowMs,request.sequence,output
+    evidence.catalogScope = state.grant.catalog;
+    Result result;
+    if (request.operation == Operation::ReadCatalog)
+        result = readCatalog(authority_,evidence,lease_,state.nowMs,request,output);
+    else if (request.operation == Operation::ReadConfigIndex)
+        result = readConfigIndex(authority_,evidence,request.delivery,lease_,state.nowMs,request.sequence,output);
+    else
+        result = readSettingsSafe(evidence,request.delivery,lease_,state.nowMs,request.sequence,output
 #if IOTM_RPC_SETTINGS_SELFTEST
         , diagnostic_
 #endif

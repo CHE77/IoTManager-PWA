@@ -23,7 +23,7 @@ struct EncryptedReply {
 
 // Caller-owned workspace. Keep the projection off the MCU call stack.
 struct Workspace {
-    uint8_t request[protocol::requestSize] = {};
+    uint8_t request[protocol::catalogRequestSize] = {};
     protocol::Reply response;
     void wipe() {
         session_keys::clear(request,sizeof(request));
@@ -44,7 +44,9 @@ Result receive(SettingsReadSession& session,const protocol::Target& target,
     } wipe{work};
     if (frame.delivery != Delivery::NonRetained || !frame.topic || !frame.topicSize ||
         frame.topicSize > protocol::maxTopic || !frame.bytes ||
-        frame.size != protocol::requestSize + overhead) return Result::InvalidRequest;
+        (frame.size != protocol::requestSize + overhead &&
+         frame.size != protocol::catalogRequestSize + overhead)) return Result::InvalidRequest;
+    const size_t requestLength = frame.size - overhead;
     const auto active = session.checkBinding(target.binding);
     if (active != Result::Allow) return active;
     const auto& material = session.material();
@@ -57,7 +59,7 @@ Result receive(SettingsReadSession& session,const protocol::Target& target,
     memcpy(iv,material.context,sizeof(material.context));
     memcpy(iv+sizeof(material.context),frame.bytes,counterBytes);
     if (!Aead::process(false,keys.clientToDevice,iv,frame.topic,frame.topicSize,
-                       frame.bytes+counterBytes,protocol::requestSize,work.request))
+                       frame.bytes+counterBytes,requestLength,work.request))
         return Result::Unauthorized;
     if (memcmp(work.request+2,frame.bytes,counterBytes)) return Result::InvalidRequest;
 
@@ -67,7 +69,7 @@ Result receive(SettingsReadSession& session,const protocol::Target& target,
     in.topic = frame.topic;
     in.topicSize = frame.topicSize;
     in.bytes = work.request;
-    in.size = sizeof(work.request);
+    in.size = requestLength;
     in.verified = true;
     const auto status = protocol::handle(session,target,in,work.response);
     if (status != Result::Allow) return status;
