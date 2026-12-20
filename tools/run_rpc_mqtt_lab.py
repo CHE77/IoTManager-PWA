@@ -76,9 +76,12 @@ def classic_config(work):
     # change the settings broker's mTLS, ACL or no-retain requirements.
     tcp, ws = loopback_ports()
     prefix = '/' + 'x'*100
-    info = prefix + '/' + 'y'*23 + '/info'
-    (work / 'publisher.acl').write_text(f'topic read {prefix}\ntopic write {info}\n')
-    (work / 'browser.acl').write_text(f'topic write {prefix}\ntopic read {info}\n')
+    device = prefix + '/' + 'y'*23
+    # The disposable Classic device also publishes two synthetic display rows.
+    (work / 'publisher.acl').write_text(
+        f'topic read {prefix}\ntopic write {device}/info\ntopic write {device}/config\n')
+    (work / 'browser.acl').write_text(
+        f'topic write {prefix}\ntopic read {device}/info\ntopic read {device}/config\n')
     config = 'per_listener_settings true\npersistence false\nmax_packet_size 2048\n'
     for port, protocol, role in ((tcp, 'mqtt', 'publisher'), (ws, 'websockets', 'browser')):
         config += (f'listener {port} {LOOPBACK}\nprotocol {protocol}\nsocket_domain ipv4\n'
