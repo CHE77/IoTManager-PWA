@@ -167,26 +167,51 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   const summary = await browser.page(reader+'/');
   await primary.click('Сводка конфигурации');
   await feed.expect('starting');
-  assert.equal((await feed.expect('pending')).indexOnly,true);
+  assert.equal((await feed.expect('pending')).mode,'configIndex');
   await primary.click('Разрешить сводку');
   await feed.expect('approving');
-  assert.equal((await feed.expect('active')).indexOnly,true);
+  assert.equal((await feed.expect('active')).mode,'configIndex');
   assert.ok(await primary.evaluate('!document.querySelector("#draft-name")'));
   await summary.click('Получить сводку');
-  await summary.shows('Поколение 1');
+  await summary.shows('Поколение 2');
   for (const width of [360,768,1366]) {
     await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
     assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
     assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".manifest dd")].map(e=>parseInt(e.innerText))'),
-      [35,36,50,191,23,335]);
+      [152,107,50,191,23,523]);
     assert.ok(await summary.evaluate('!document.querySelector(".settings-safe")'));
   }
   await summary.click('Обновить сводку');
-  await summary.shows('Поколение 1');
+  await summary.shows('Поколение 2');
   await revoke(primary,feed);
   await summary.shows('Доступ отозван');
   assert.ok(await summary.evaluate('!document.querySelector(".manifest")'));
   console.log('I5 browser passed: owner scope, five sizes, refresh, mobile and revoke');
+  await primary.click('Каталоги модулей и виджетов');
+  await feed.expect('starting');
+  assert.equal((await feed.expect('pending')).mode,'catalog');
+  await primary.click('Разрешить каталоги');
+  await feed.expect('approving');
+  assert.equal((await feed.expect('active')).mode,'catalog');
+  await summary.click('Получить каталоги');
+  await summary.shows('Поколение 2 · Оба каталога проверены');
+  await summary.shows('VButton');
+  for (const width of [360,768,1366]) {
+    await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    await summary.click('Виджеты (3)');
+    await summary.shows('chart1');
+    await summary.click('Модули (3)');
+    await summary.shows('Loging');
+  }
+  await summary.evaluate('(()=>{const el=document.querySelector(".catalogs input");el.value="vbtn";el.dispatchEvent(new Event("input"))})()');
+  await summary.until('document.querySelectorAll(".catalogs li").length===1','catalog filter');
+  await summary.click('Обновить каталоги');
+  await summary.shows('Variable');
+  await revoke(primary,feed);
+  await summary.shows('Доступ отозван');
+  assert.ok(await summary.evaluate('!document.querySelector(".catalogs")'));
+  console.log('I6 browser passed: catalogs, search, refresh, mobile and revoke');
 }
 
 export async function checkPwa(project,owner,reader) {

@@ -1,11 +1,13 @@
 import {createSettingsChannel} from '../src/lib/mqttSettingsChannel.js';
+import {readCatalog} from '../src/lib/mqttCatalog.js';
 import {identity} from './settingsFixture.js';
 import {root, labRoutes} from './settingsRoutes.js';
 
 // Test-only bridge. Only the browser handles the G4 document. The local
 // relay assigns a fresh counter and carries bounded G5 binary records.
 export function createLabReader(scope, expiresAt, send = fetch) {
-  const {requestTopic,replyTopic,limit} = labRoutes(scope.indexOnly === true);
+  const {mode='settingsSafe'} = scope;
+  const {requestTopic,replyTopic,limit,requestSize} = labRoutes(mode);
   const controller = new AbortController();
   let session = null;
   let channel = null;
@@ -19,7 +21,7 @@ export function createLabReader(scope, expiresAt, send = fetch) {
     channel = session = null;
     end();
   }
-  const ready = identity(scope.epoch,scope.indexOnly === true ? 'configIndex' : 'settingsSafe').then(peer => {
+  const ready = identity(scope.epoch,mode).then(peer => {
     if (!active()) return false;
     session = peer;
     channel = createSettingsChannel(() => active() ? session : null);
@@ -40,18 +42,23 @@ export function createLabReader(scope, expiresAt, send = fetch) {
     const bytes = new Uint8Array(await response.arrayBuffer());
     return active() && bytes.length === size ? bytes : null;
   }
+  async function exchange(page,generation) {
+    if (!active()) return null;
+    const counter = await binary('reserve');
+    if (!counter || !active()) return null;
+    const frame = await channel.begin(new DataView(counter.buffer).getUint32(0,false),page,generation);
+    if (!frame || !active() || frame.topic !== requestTopic || frame.bytes.length !== requestSize) return null;
+    const bytes = await binary('read',frame.bytes);
+    if (!bytes || !active()) return null;
+    const result = await channel.accept({session,topic:replyTopic,bytes,
+      qos:0,retain:false,dup:false});
+    return active() ? result : null;
+  }
   async function read() {
     if (!active() || !channel || busy) return null;
     busy = true;
     try {
-      const counter = await binary('reserve');
-      if (!counter || !active()) return null;
-      const frame = await channel.begin(new DataView(counter.buffer).getUint32(0,false));
-      if (!frame || !active() || frame.topic !== requestTopic || frame.bytes.length !== 26) return null;
-      const bytes = await binary('read',frame.bytes);
-      if (!bytes || !active()) return null;
-      const result = await channel.accept({session, topic:replyTopic, bytes,
-        qos:0, retain:false, dup:false});
+      const result = mode==='catalog' ? await readCatalog(exchange,active) : await exchange();
       return active() ? result : null;
     } catch {
       return null;

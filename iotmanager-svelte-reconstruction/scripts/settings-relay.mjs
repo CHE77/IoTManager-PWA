@@ -2,8 +2,8 @@
 // comes from the dedicated mTLS lab reader. Never accept a route from HTTP.
 import {labRoutes} from '../lab/settingsRoutes.js';
 
-export function createRelay(client, current, disconnected, indexOnly=false) {
-  const {requestTopic,replyTopic,limit} = labRoutes(indexOnly);
+export function createRelay(client, current, disconnected, mode) {
+  const {requestTopic,replyTopic,limit,requestSize} = labRoutes(mode);
   let closed = false;
   let subscribed = false;
   let sequence = 0;
@@ -52,7 +52,7 @@ export function createRelay(client, current, disconnected, indexOnly=false) {
   }
   function exchange(bytes) {
     if (!active() || pending || performance.now() >= reservedUntil ||
-        bytes.length !== 26 || bytes.readUInt32BE() !== sequence) return null;
+        bytes.length !== requestSize || bytes.readUInt32BE() !== sequence) return null;
     reservedUntil = 0;
     return new Promise(resolve => {
       const ticket = {resolve,timer:setTimeout(() => finish(null),5000)};

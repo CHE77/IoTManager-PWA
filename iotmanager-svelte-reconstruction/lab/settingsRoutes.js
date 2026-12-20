@@ -4,7 +4,10 @@ const base = root + '/rpc/v1/reader_1/settingsSafe/';
 export const requestTopic = base + 'get';
 export const replyTopic = base + 'reply';
 const index = root + '/rpc/v1/reader_1/configIndex/';
-export function labRoutes(indexOnly) {
-  return indexOnly ? {requestTopic:index+'get',replyTopic:index+'reply',limit:186}
-    : {requestTopic,replyTopic,limit:281};
+const catalog = root + '/rpc/v1/reader_1/catalog/';
+export function labRoutes(mode='settingsSafe') {
+  if (mode==='catalog') return {requestTopic:catalog+'get',replyTopic:catalog+'reply',limit:281,requestSize:32};
+  if (mode==='configIndex') return {requestTopic:index+'get',replyTopic:index+'reply',limit:186,requestSize:26};
+  if (mode==='settingsSafe') return {requestTopic,replyTopic,limit:281,requestSize:26};
+  throw Error('Unknown lab scope');
 }

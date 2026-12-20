@@ -1,4 +1,4 @@
-import {createSettingsSafeReader,createConfigIndexReader} from './mqttSettingsSafe.js';
+import {createSettingsSafeReader,createConfigIndexReader,createCatalogReader} from './mqttSettingsSafe.js';
 
 // G5 record adapter for an independently authenticated, short-lived session.
 // Each direction has one dedicated, non-extractable AES-GCM key per session.
@@ -54,7 +54,8 @@ export function createSettingsChannel(currentSession) {
     }
     return peer !== null;
   }
-  const createReader = index ? createConfigIndexReader : createSettingsSafeReader;
+  const createReader = identity.document==='catalog' ? createCatalogReader :
+    index ? createConfigIndexReader : createSettingsSafeReader;
   reader = createReader(() => active() ? identity : null);
   if (!reader || !peer) return null;
   used.add(peer.sendKey);
@@ -64,9 +65,9 @@ export function createSettingsChannel(currentSession) {
     pending = null;
     reader.cancel();
   }
-  async function begin(sequence) {
+  async function begin(sequence,page,generation) {
     if (!active() || pending) return null;
-    const request = reader.begin(sequence);
+    const request = reader.begin(sequence,page,generation);
     if (!request) return null;
     // Reserve the sequence before yielding to Web Crypto, even on failure.
     const ticket = {sequence, waiting: false};
