@@ -413,13 +413,8 @@ bool prepareTimezoneCandidates(int timezone, String& durable, String& active) {
 } // namespace
 
 #if IOTM_RPC_LOCAL_SETTINGS_RECOVERY
-static Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
-                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output
-#if IOTM_RPC_SETTINGS_SELFTEST
-                        , SettingsDiagnosticInput* diagnostic = nullptr
-#endif
-                        ) {
-    output = SettingsSafe{};
+static Result consumeRead(Operation operation, const Context& evidence, Delivery delivery,
+                          SessionLease& lease, uint64_t nowMs, uint32_t sequence) {
     const auto envelope = checkEnvelope(evidence);
     if (envelope != Result::Allow) return envelope;
     if (delivery != Delivery::NonRetained) return Result::InvalidRequest;
@@ -434,7 +429,45 @@ static Result readSettingsSafe(const Context& evidence, Delivery delivery, Sessi
     }
     Context checked = evidence;
     checked.liveLease = checked.freshRequest = true;
-    const Result auth = authorize(Operation::ReadSettingsSafe,checked);
+    return authorize(operation,checked);
+}
+
+static Result readConfigIndex(ReadAuthority& authority, const Context& evidence, Delivery delivery,
+                              SessionLease& lease, uint64_t nowMs, uint32_t sequence, SettingsSafe& output) {
+    output = SettingsSafe{};
+    const auto auth = consumeRead(Operation::ReadConfigIndex,evidence,delivery,lease,nowMs,sequence);
+    if (auth != Result::Allow) return auth;
+    ConfigIndex index;
+    if (!authority.measureConfig(index) || !index.valid()) return Result::Unavailable;
+    StaticJsonDocument<JSON_OBJECT_SIZE(6)> safe;
+    safe["generation"] = index.generation;
+    safe["items"] = index.items;
+    safe["widgets"] = index.widgets;
+    safe["config"] = index.config;
+    safe["layout"] = index.layout;
+    safe["scenario"] = index.scenario;
+    const size_t length = measureJson(safe);
+    RecoveryStore store;
+    recovery::Digest digest;
+    if (safe.overflowed() || !length || length > 128 ||
+        serializeJson(safe,output.json,sizeof(output.json)) != length ||
+        !store.hash(reinterpret_cast<const uint8_t*>(output.json),length,digest)) {
+        output = SettingsSafe{};
+        return Result::Unavailable;
+    }
+    memcpy(output.revision,digest.bytes,sizeof(output.revision));
+    output.length = length;
+    return Result::Allow;
+}
+
+static Result readSettingsSafe(const Context& evidence, Delivery delivery, SessionLease& lease,
+                        uint64_t nowMs, uint32_t sequence, SettingsSafe& output
+#if IOTM_RPC_SETTINGS_SELFTEST
+                        , SettingsDiagnosticInput* diagnostic = nullptr
+#endif
+                        ) {
+    output = SettingsSafe{};
+    const auto auth = consumeRead(Operation::ReadSettingsSafe,evidence,delivery,lease,nowMs,sequence);
     if (auth != Result::Allow) return auth;
 #if IOTM_RPC_SETTINGS_SELFTEST
     if (diagnostic) return projectDiagnostic(*diagnostic,output) ? Result::Allow : Result::Unavailable;
@@ -458,7 +491,7 @@ static Result checkReadState(const ReadState& state, LocalOwnerAuthority& local,
         !state.authenticatedPrivateSession || !bound.connection || !bound.session ||
         !bound.device || !bound.principal ||
         grant.device != bound.device ||
-        grant.principal != bound.principal || !grant.revision || !grant.settingsSafe)
+        grant.principal != bound.principal || !grant.revision || grant.settingsSafe == grant.configIndex)
         return Result::Unauthorized;
     switch (grant.role) {
         case ReadRole::Viewer:
@@ -494,6 +527,7 @@ Result SettingsReadSession::prepare(uint32_t durationMs, ReadConsent& prompt) {
     close();
     if (!lease_.open(state.nowMs,durationMs)) return Result::InvalidRequest;
     consent_.binding = state.binding;
+    consent_.operation = state.grant.configIndex ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe;
     consent_.owner = login.identity;
     consent_.ownerLogin = login.generation;
     consent_.grantRevision = state.grant.revision;
@@ -508,6 +542,7 @@ Result SettingsReadSession::approve(const ReadConsent& displayed) {
     if (status != Result::Allow) return status;
     if (approved_) return Result::Replay;
     if (!consent_.binding.matches(displayed.binding) ||
+        consent_.operation != displayed.operation ||
         !consent_.owner.matches(displayed.owner) ||
         consent_.ownerLogin != displayed.ownerLogin ||
         consent_.grantRevision != displayed.grantRevision ||
@@ -527,6 +562,7 @@ Result SettingsReadSession::recheck(const ReadState& state) {
     OwnerLogin login;
     Result result = checkReadState(state,local_,login);
     if (result == Result::Allow && (!consent_.binding.matches(state.binding) ||
+        (consent_.operation == Operation::ReadConfigIndex) != state.grant.configIndex ||
         !consent_.owner.matches(login.identity) || consent_.ownerLogin != login.generation ||
         consent_.grantRevision != state.grant.revision || consent_.role != state.grant.role))
         result = Result::Unauthorized;
@@ -572,7 +608,7 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     if (current != Result::Allow) return current;
     if (!approved_) return Result::Disabled;
     if (!consent_.binding.matches(request.binding)) return Result::Unauthorized;
-    if (request.operation != Operation::ReadSettingsSafe) return Result::Unsupported;
+    if (request.operation != consent_.operation) return Result::Unsupported;
 
     Context evidence;
     evidence.localOptIn = approved_;
@@ -581,7 +617,10 @@ Result SettingsReadSession::read(const ReadRequest& request, SettingsSafe& outpu
     evidence.deviceAndPrincipalBound = true; // checked against session and ACL above
     evidence.validEnvelope = request.validEnvelope;
     evidence.readScope = state.grant.settingsSafe;
-    const auto result = readSettingsSafe(evidence,request.delivery,lease_,
+    evidence.configIndexScope = state.grant.configIndex;
+    const auto result = request.operation == Operation::ReadConfigIndex
+        ? readConfigIndex(authority_,evidence,request.delivery,lease_,state.nowMs,request.sequence,output)
+        : readSettingsSafe(evidence,request.delivery,lease_,
         state.nowMs,request.sequence,output
 #if IOTM_RPC_SETTINGS_SELFTEST
         , diagnostic_

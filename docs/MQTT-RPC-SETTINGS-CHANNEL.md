@@ -5,6 +5,41 @@ RpcSettingsAead.h uses BearSSL on ESP8266 and Mbed TLS on ESP32. The client
 uses Web Crypto. No runtime subscription, publisher, session establishment,
 enrollment or local opt-in switch is enabled. Keep rpc-disabled.
 
+## I5 configuration index in the loopback lab
+
+The owner chooses **Сводка конфигурации** and then **Разрешить сводку**.
+In the reader tab choose **Получить сводку**. An index session grants only
+the five document sizes and the generation. Approval, HTTP relay, subscription
+and device session all use the selected scope for the entire lease. Revocation,
+owner logout or expiry clears the view. No settings, rename or file operations
+are available in this mode.
+
+Use the G10/G11 commands below with matching checkouts. The default session
+still reads settingsSafe. Run `--check-pwa` for the browser check including
+the five sizes, refresh and revoke. Only the synthetic host provides
+`ReadAuthority::measureConfig`. The default implementation fails closed.
+Production firmware keeps remote RPC disabled.
+
+| Field | Contract |
+| --- | --- |
+| Route after the bound principal | `/configIndex/get` and `/configIndex/reply` |
+| Inner request | Version 1, operation 2, four-byte big-endian sequence |
+| Inner response | Version 1, operation 0x82, same sequence, 32-byte SHA-256 of the public JSON, then JSON |
+| Maximum size | 128 JSON bytes, 166 inner bytes, 186 encrypted bytes before MQTT framing |
+| Canonical JSON key order | generation, items, widgets, config, layout, scenario |
+
+All fields are unsigned integers. The generation is a nonzero uint32.
+The remaining fields count UTF-8 bytes of the corresponding documents.
+Array documents require at least two bytes. An empty scenario is valid.
+The lab limits are 512 KiB per document and 2 MiB in total. These are
+protocol limits, independent of actual flash space or heap capacity.
+No filenames, document contents or private-file digests are accepted.
+
+A future device provider must measure one coherent generation or fail.
+It must advance generation even on same-length edits. The projection digest
+only identifies the public metadata. It cannot verify file contents or
+authorize a later write. The lab uses one immutable synthetic generation.
+
 ## Record contract
 
 | Field | Bytes | Meaning |

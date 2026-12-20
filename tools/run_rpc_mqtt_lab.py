@@ -53,10 +53,13 @@ def loopback_ports():
 
 def broker_config(work):
     ports = loopback_ports()
-    base = '/' + 'x'*100 + '/' + 'y'*23 + '/rpc/v1/reader_1/settingsSafe/'
-    (work / 'acl').write_text(f'user device\ntopic read {base}get\ntopic write {base}reply\n'
-                              f'user reader\ntopic write {base}get\ntopic read {base}reply\n'
-                              'user observer\ntopic readwrite /fixture/health\n')
+    base = '/' + 'x'*100 + '/' + 'y'*23 + '/rpc/v1/reader_1/'
+    lines = []
+    for role, request, reply in [('device','read','write'),('reader','write','read')]:
+        lines.append('user ' + role)
+        for scope in ('settingsSafe','configIndex'):
+            lines.extend([f'topic {request} {base}{scope}/get', f'topic {reply} {base}{scope}/reply'])
+    (work / 'acl').write_text('\n'.join(lines)+'\nuser observer\ntopic readwrite /fixture/health\n')
     (work / 'acl').chmod(0o600)
     config = ('allow_anonymous false\npersistence false\nretain_available false\n'
               'acl_file acl\nmax_packet_size 512\n')

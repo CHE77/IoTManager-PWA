@@ -1,7 +1,7 @@
 #pragma once
 
 namespace iotm_rpc {
-enum class Operation { Capabilities, Rename, Unknown, ReadSettingsSafe };
+enum class Operation { Capabilities, Rename, Unknown, ReadSettingsSafe, ReadConfigIndex };
 enum class Result { Allow, Disabled, Unauthorized, InvalidRequest, Expired,
                     Replay, RevisionConflict, Unsupported, Busy, Unavailable };
 
@@ -20,6 +20,7 @@ struct Context {
     bool revisionMatches = false;
     bool writerReady = false;
     bool writerBusy = false;
+    bool configIndexScope = false;
 };
 
 inline Result checkEnvelope(const Context& c) {
@@ -41,6 +42,8 @@ inline Result authorize(Operation op, const Context& c) {
         case Operation::ReadSettingsSafe:
             // A management role alone is not a grant for this document.
             return c.readScope ? Result::Allow : Result::Unauthorized;
+        case Operation::ReadConfigIndex:
+            return c.configIndexScope ? Result::Allow : Result::Unauthorized;
         case Operation::Rename:
             if (!c.adminScope) return Result::Unauthorized;
             if (!c.writerReady) return Result::Unsupported;

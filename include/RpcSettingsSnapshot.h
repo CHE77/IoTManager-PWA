@@ -16,11 +16,27 @@ namespace iotm_rpc {
 // Unknown delivery metadata (including an unavailable retain bit) fails closed.
 enum class Delivery { Unknown, Retained, NonRetained };
 
+// Shared bounded storage for one explicitly authorized public projection.
 struct SettingsSafe {
     // 96 UTF-8 name bytes, at most doubled by JSON escaping, plus keys and offset.
     char json[224] = {};
     size_t length = 0;
     uint8_t revision[32] = {}; // SHA-256 of json[0..length), never the private file
+};
+
+// Sizes of one coherent generation. The provider must not combine samples
+// from different generations. No path or document contents cross this API.
+struct ConfigIndex {
+    uint32_t generation = 0;
+    uint32_t items = 0, widgets = 0, config = 0, layout = 0, scenario = 0;
+    static constexpr uint32_t documentLimit = 512u * 1024u;
+    static constexpr uint32_t totalLimit = 2u * 1024u * 1024u;
+    bool valid() const {
+        return generation && items >= 2 && widgets >= 2 && config >= 2 && layout >= 2 &&
+            items <= documentLimit && widgets <= documentLimit && config <= documentLimit &&
+            layout <= documentLimit && scenario <= documentLimit &&
+            items + widgets + config + layout + scenario <= totalLimit;
+    }
 };
 
 // Internal, nonzero handles issued by the trusted adapter. Never decode these
@@ -45,6 +61,7 @@ struct ReadGrant {
     uint64_t revision = 0;
     ReadRole role = ReadRole::None;
     bool settingsSafe = false;
+    bool configIndex = false;
 };
 
 namespace settings_channel {
@@ -66,8 +83,9 @@ struct Material {
 };
 } // namespace settings_channel
 
-// Local-only prompt for ReadSettingsSafe. Not a bearer credential or wire type.
+// Local-only prompt for one projection. Not a bearer credential or wire type.
 struct ReadConsent {
+    Operation operation = Operation::Unknown;
     ReadBinding binding;
     OwnerIdentity owner;
     uint64_t ownerLogin = 0;
@@ -100,6 +118,7 @@ struct ReadRequest {
 // storage access. No network implementation is enabled. Calls are serialized.
 struct ReadAuthority {
     virtual ReadState current() = 0;
+    virtual bool measureConfig(ConfigIndex&) { return false; }
 protected:
     ~ReadAuthority() = default;
 };

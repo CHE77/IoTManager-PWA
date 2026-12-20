@@ -9,11 +9,25 @@
 #include "rename_lab.h"
 
 namespace {
+const std::string root = "/" + std::string(100,'x') + "/" + std::string(23,'y');
 // G10 uses real elapsed time even while no requests arrive.
 struct LabAuthority : Authority {
     using Clock = std::chrono::steady_clock;
     const Clock::time_point start = Clock::now();
     bool live = false;
+    bool measureConfig(ConfigIndex& result) override {
+        // A single immutable synthetic generation. Only byte counts leave it.
+        if (!state.grant.configIndex) return false;
+        result.generation = 1;
+        result.items = sizeof(R"([{"subtype":"Variable","id":"var"}])")-1;
+        result.widgets = sizeof(R"([{"name":"text","widget":"anydata"}])")-1;
+        result.config = sizeof(R"([{"subtype":"Variable","id":"t1","widget":"text"}])")-1;
+        const std::string layout = R"([{"name":"text","widget":"anydata","topic":")" +
+            root + R"(/t1","page":"Дом"}])";
+        result.layout = layout.size();
+        result.scenario = sizeof("if onStart then t1 := 0")-1;
+        return true;
+    }
     ReadState current() override {
         if (live) state.nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             Clock::now() - start).count();
@@ -85,7 +99,8 @@ struct Pipe : Client {
 }
 
 int main(int argc,char** argv) {
-    const bool live = argc == 3 && !strcmp(argv[2],"--live");
+    const bool index = argc == 3 && !strcmp(argv[2],"--index");
+    const bool live = index || (argc == 3 && !strcmp(argv[2],"--live"));
     assert(argc == 2 || live);
     const int epoch = std::atoi(argv[1]);
     assert(epoch >= 1 && epoch <= (live ? 192 : 21));
@@ -95,24 +110,26 @@ int main(int argc,char** argv) {
     disk.live.bytes = R"({"name":")" + escaped +
         R"(","timezone":-12,"weblogin":"u","webpass":"dummy"})";
     rename_lab::Editor editor;
-    if (live && !editor.boot()) return 7;
+    if (live && !index && !editor.boot()) return 7;
     disk.stage.missing = disk.next.missing = disk.decision.missing = true;
     assert(recoverLocalSettingsAtBoot(true));
 
     LabAuthority authority;
     authority.live = live;
+    authority.state.grant.configIndex = index;
+    authority.state.grant.settingsSafe = !index;
     authority.state.binding.session = epoch;
     SettingsReadSession session(authority,authority.owner);
     Pipe pipe;
     MqttDeliveryClient adapter(pipe,session);
     auto& mqtt = adapter.mqtt();
     settings_protocol::Target target;
-    const std::string root = "/" + std::string(100,'x') + "/" + std::string(23,'y');
     target.root = root.c_str();
     target.principal = "reader_1";
     target.binding = authority.state.binding;
-    const std::string topic = root + "/rpc/v1/reader_1/settingsSafe/get";
-    assert(topic.size() == 158);
+    const std::string topic = root + "/rpc/v1/reader_1/" +
+        (index ? "configIndex/get" : "settingsSafe/get");
+    assert(topic.size() == (index ? 157u : 158u));
     sc::Workspace work;
     sc::EncryptedReply reply;
     unsigned count = 0;
@@ -130,6 +147,7 @@ int main(int argc,char** argv) {
     assert(mqtt.subscribe(topic.c_str(),0) && adapter.poll()); // SUBACK
     ReadConsent prompt;
     assert(session.prepare(60000,prompt) == Result::Allow);
+    assert(prompt.operation == (index ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe));
     assert(session.checkBinding(target.binding) == Result::Disabled);
     auto approve = [&] {
         if (session.approve(prompt) != Result::Allow) return false;
@@ -158,7 +176,7 @@ int main(int argc,char** argv) {
             if (events[0].revents) {
                 char action;
                 if (::read(3,&action,1) != 1) return 5;
-                if (approved && (action == 'S' || action == 'W' || action == 'Q')) {
+                if (!index && approved && (action == 'S' || action == 'W' || action == 'Q')) {
                     if (!localName(action,editor,session,target.binding)) return 8;
                     continue;
                 }
@@ -168,7 +186,7 @@ int main(int argc,char** argv) {
                     end = "CLOSED";
                     break;
                 }
-                if (action == 'A' && !approved) {
+                if (action == (index ? 'I' : 'A') && !approved) {
                     if (!approve()) break;
                     approved = true;
                     std::fprintf(stderr,"READY\n");

@@ -14,6 +14,8 @@ constexpr size_t responseHeader = requestSize + 32;
 constexpr uint8_t version = 1;
 constexpr uint8_t get = 1;
 constexpr uint8_t snapshot = 0x81;
+constexpr uint8_t getConfigIndex = 2;
+constexpr uint8_t configIndexSnapshot = 0x82;
 
 // Resolve locally from the authenticated session, never from the request.
 struct Target {
@@ -50,10 +52,10 @@ inline bool segment(const char* value,size_t size) {
 
 // Compare by exact byte length, including the leading slash. The response
 // topic is built from trusted components only. There is no replyTo field.
-inline bool route(const Target& target,const Incoming& in,char (&reply)[maxTopic+1]) {
+template<size_t N, size_t M>
+inline bool matchRoute(const Target& target,const Incoming& in,char (&reply)[maxTopic+1],
+                       const char (&read)[N], const char (&result)[M]) {
     constexpr char middle[] = "/rpc/v1/";
-    constexpr char read[] = "/settingsSafe/get";
-    constexpr char result[] = "/settingsSafe/reply";
     if (!target.root || !target.principal || !in.topic || target.root[0] != '/') return false;
     const size_t root = strnlen(target.root,maxTopic+1);
     const size_t actor = strnlen(target.principal,101);
@@ -74,19 +76,27 @@ inline bool route(const Target& target,const Incoming& in,char (&reply)[maxTopic
     return true;
 }
 
+inline bool route(const Target& target,const Incoming& in,char (&reply)[maxTopic+1]) {
+    return matchRoute(target,in,reply,"/settingsSafe/get","/settingsSafe/reply");
+}
+
 inline Result handle(SettingsReadSession& session,const Target& target,
                      const Incoming& in,Reply& out) {
     out = Reply{};
     if (!in.verified || !target.binding.matches(in.binding)) return Result::Unauthorized;
-    if (!in.bytes || in.size != requestSize || in.bytes[0] != version || in.bytes[1] != get)
+    if (!in.bytes || in.size != requestSize || in.bytes[0] != version ||
+        (in.bytes[1] != get && in.bytes[1] != getConfigIndex))
         return Result::InvalidRequest;
+    const bool index = in.bytes[1] == getConfigIndex;
     ReadRequest request;
     request.binding = in.binding;
     request.delivery = in.delivery;
-    request.operation = Operation::ReadSettingsSafe;
+    request.operation = index ? Operation::ReadConfigIndex : Operation::ReadSettingsSafe;
     for (size_t i = 2; i < requestSize; ++i)
         request.sequence = (request.sequence << 8) | in.bytes[i];
-    if (!request.sequence || !route(target,in,out.topic)) return Result::InvalidRequest;
+    if (!request.sequence || !(index
+        ? matchRoute(target,in,out.topic,"/configIndex/get","/configIndex/reply")
+        : route(target,in,out.topic))) return Result::InvalidRequest;
     request.validEnvelope = true;
     SettingsSafe data;
     const Result result = session.read(request,data);
@@ -95,7 +105,7 @@ inline Result handle(SettingsReadSession& session,const Target& target,
         return result;
     }
     out.bytes[0] = version;
-    out.bytes[1] = snapshot;
+    out.bytes[1] = index ? configIndexSnapshot : snapshot;
     for (size_t i = 2; i < requestSize; ++i)
         out.bytes[i] = static_cast<uint8_t>(request.sequence >> (8*(requestSize-1-i)));
     memcpy(out.bytes+requestSize,data.revision,sizeof(data.revision));
