@@ -286,11 +286,19 @@ async function checkDisplayOrder(browser,url) {
   // Only the synthetic Web Lab page uses these in-memory frames.
   function fixture(frames) {
     window.sent=[];
+    window.connections=[];
     window.WebSocket=class {
-      constructor(){queueMicrotask(()=>{this.readyState=1;this.onopen()})}
+      constructor(url){window.connections.push(url);queueMicrotask(()=>{this.readyState=1;this.onopen()})}
       send(message){
         const command=message.split('|')[0];
         window.sent.push(command);
+        if(command==='/params'){
+          for(const value of [{a:23},{b:44}]){
+            const data=new TextEncoder().encode('params|0012|'+JSON.stringify(value));
+            queueMicrotask(()=>this.onmessage({data:data.buffer}));
+          }
+          return;
+        }
         for(const [key,value] of Object.entries(frames[command]||{})){
           const data=new TextEncoder().encode(key+'|0012|'+(key==='scenar'?value:JSON.stringify(value)));
           queueMicrotask(()=>this.onmessage({data:data.buffer}));
@@ -301,6 +309,27 @@ async function checkDisplayOrder(browser,url) {
   }
   await page.command('Page.enable');
   await page.command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')('+JSON.stringify(frames)+')'});
+  const lan={...frames,'/':{layout:[
+    {...frames['/'].layout[0],w:9,order:1},
+    {...frames['/'].layout[1],w:1,order:0}
+  ]}};
+  const script=await page.command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')('+JSON.stringify(lan)+')'});
+  await page.command('Page.reload');
+  await page.until('window.connections?.length===0','no automatic controller requests');
+  await page.click('Локальная сеть');
+  await page.evaluate(`(()=>{const host=document.querySelector('form input');host.value='192.168.1.100';host.dispatchEvent(new Event('input'))})()`);
+  await page.click('Открыть панель');
+  await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN order');
+  assert.deepEqual(await page.evaluate('connections'),['ws://192.168.1.100:81']);
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".dashboard-grid .widget strong")].map(n=>n.innerText.trim())'),['44','23']);
+  assert.ok(await page.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  await changeOrder(page,'a');
+  await page.click('Порядок элементов');
+  await page.click('Сбросить');
+  await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN reset');
+  await page.click('Отключить ESP');
+  assert.ok(await page.evaluate('!document.querySelector(".dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
+  await page.command('Page.removeScriptToEvaluateOnNewDocument',{identifier:script.identifier});
   await page.command('Page.navigate',{url:url.replace('mqtt-classic','lab')+'#/'});
   const first='document.querySelector(".dashboard-grid .widget span")?.innerText';
   const ids='[...document.querySelectorAll(".config-table input[aria-label=Id]")].map(e=>e.value)';
@@ -335,6 +364,15 @@ async function checkDisplayOrder(browser,url) {
   assert.deepEqual(await page.evaluate(ids),['a','b','hidden']);
   assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.item [data-title="Название"] input')].map(e=>e.value)`),['A','Edited B','HIDDEN']);
   assert.ok(await page.evaluate('sent.every(c=>["/config","/txinfo","/","/charts","/params","/pi"].includes(c))'));
+  await page.evaluate('document.querySelectorAll(".item button.expand-action")[1].click()');
+  await page.evaluate(`(()=>{const order=document.getElementById('mod-b-order');order.value='-1';order.dispatchEvent(new Event('change'))})()`);
+  assert.deepEqual(await page.evaluate(ids),['b','a','hidden']);
+  await page.click('Предпросмотр панели');
+  await page.until('document.querySelector("dialog[open] .binding code")?.innerText==="b"','draft respects order');
+  await page.click('Закрыть');
+  await page.click('Проверить изменения');
+  await page.shows('Порядок');
+  console.log('I9 browser passed: LAN display weights, all parameter frames, explicit connection, order modifier and preview');
   console.log('I8 browser passed: shared dashboard and configurator order, reload, preview, edit identity and reset');
 }
 

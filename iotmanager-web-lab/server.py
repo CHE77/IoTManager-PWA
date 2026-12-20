@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from aiohttp import web, WSMsgType
 from fs_api import install as install_fs
-from transactions import Transactions
+from transactions import Transactions, set_order, sort_layout
 
 ROOT = Path(__file__).resolve().parent
 REV = 'fbb9662099d685698fb207c2a1657f53b479f6b6'
@@ -94,14 +94,16 @@ class Device:
             match=next((w for w in self.widgets if w.get('name')==x.get('widget')),None)
             if match is None or x.get('widget')=='nil': continue
             w=copy.deepcopy(match); w.update(page=x.get('page',''),descr=x.get('descr',''),topic=self.topic(x['id']))
+            first=len(out)
             if w.get('widget')=='chart' and w.get('type')!='bar':
                 if w['name'] in ('chart5','chart6'):
                     w['series']=[x.get(f'series{i}','') for i in range(1,3 if w['name']=='chart5' else 4)]
                 out.append(w)
                 out.append({'name':'inputDate','widget':'input','size':'small','color':'orange','type':'date','page':w['page'],'descr':w['descr'],'topic':w['topic']+'-date'})
             else: out.append(w)
-        out.sort(key=lambda w:w.get('descr',''))
-        for i,w in enumerate(out):w['order']=i
+            for row in out[first:]:
+                set_order(row,x.get('order'))
+        sort_layout(out)
         return out
 
     def topic(self,id_): return f"{self.settings['mqttPrefix']}/{self.settings['id']}/{id_}"

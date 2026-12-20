@@ -4,6 +4,8 @@
  import {rememberClassicHeartbeat,normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
+ import LocalDashboard from './LocalDashboard.svelte';
+ let localView=false;
  import {orderKey} from '../lib/displayOrder.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
  import SettingsSafe from './SettingsSafe.svelte';
@@ -147,8 +149,13 @@
  onDestroy(disconnect);
 </script>
 <svelte:document on:visibilitychange={resume}/>
-<header><strong>IoT Manager · MQTT Classic</strong><span class="lab-label">{version}</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
-<main><p><a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
+<header><strong>IoT Manager · {localView?'Локальная сеть':'MQTT Classic'}</strong><span class="lab-label">{version}</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<main>
+<p><button class="local-view" disabled={!!pending} on:click={()=>localView=!localView}>{localView?'Вернуться к MQTT':'Локальная сеть'}</button>
+ <a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
+{#if localView}
+ <LocalDashboard/>
+{:else}
 <Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
 <label class="setting-row">Имя профиля<input bind:value={profileName} maxlength="80"/></label>
@@ -214,9 +221,10 @@
 </Panel>
 {#if data.layout.some(w=>w.widget==='chart')}<Panel title="История графиков"><p class="hint">Точек в памяти: {chartView.count}. {chartView.truncated?'Старые точки обрезаны по лимиту. ':''}Данные получены от контроллера, полнота истории не гарантирована. {availability}. История не сохраняется при закрытии страницы. Выбор даты графика пока отключён.</p></Panel>{/if}
 <Dashboard storageKey={orderKey('classic',prefix+'/'+currentDevice,activeScope||savedProfile)} layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
+{/if}
 </main>
-
 <style>
+ .local-view{min-height:44px;margin:0 8px 6px 0}
 .device-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.35rem 1rem;margin:.5rem 0;}
 .device-info dt{font-weight:500;overflow-wrap:anywhere;}
 .device-info dd{margin:0;overflow-wrap:anywhere;}

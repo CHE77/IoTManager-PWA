@@ -4,7 +4,7 @@
  import {checkScenario} from '../lib/scenarioDiagnostics.js';
  import {planRepairs} from '../lib/referenceRepair.js';
  import ReferenceRepair from './ReferenceRepair.svelte';
- import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
+ import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {compareItems,catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
  import {newDraft,reviewDraft,previewDraft,labFrameLimit} from '../lib/configDraft.js';
  import DisplayOrder from './DisplayOrder.svelte';
  import {ordered} from '../lib/displayOrder.js';
@@ -106,7 +106,11 @@
  }
  $: groups=catalogGroups(physicalTest?model.items.filter(x=>x.header||isTestTemplate(x)):model.items);
  $: if(model!==lastModel){lastModel=model;reset(model)}
- $: displayItems=(draft?.config??[]).map((item,i)=>({id:item.id,label:item.descr||item.subtype,page:item.page,index:i}));
+ function displayList(config){
+  const rows=config.map((item,index)=>({id:item.id,label:item.descr||item.subtype,page:item.page,index,order:item.order,descr:item.descr}));
+  return config.some(item=>Object.hasOwn(item,'order'))?rows.sort(compareItems):rows;
+ }
+ $: displayItems=displayList(draft?.config??[]);
  $: displayRows=ordered(displayItems,order);
  function add(e){
   const template=model.items.find(x=>String(x.num)===e.currentTarget.value);
@@ -144,7 +148,7 @@
 <div class="table-scroll"><table class="config-table"><thead><tr><th>Тип</th><th>Id</th><th>Виджет</th><th>Вкладка</th><th>Название</th><th></th><th></th><th></th></tr></thead><tbody>
 {#each displayRows as row (rowKeys[row.index])}
  {@const i=row.index}
- <ElementEditor item={draft.config[i]} widgets={model.widgets} {physicalTest} onChange={x=>edit(i,x)} onRemove={()=>remove(i)} onValid={ok=>validity(rowKeys[i],ok)} removable={!physicalTest||!isTestBase(row.id)} {onOrder}/>{/each}
+ <ElementEditor editableOrder={!physicalTest&&!readOnly} item={draft.config[i]} widgets={model.widgets} {physicalTest} onChange={x=>edit(i,x)} onRemove={()=>remove(i)} onValid={ok=>validity(rowKeys[i],ok)} removable={!physicalTest||!isTestBase(row.id)} {onOrder}/>{/each}
 </tbody></table></div></Panel>
 <Panel title="Сценарии">
  <textarea bind:this={editor} class="scenario" class:bounded={!physicalTest&&!readOnly} aria-label="Сценарии" rows={draft.scenario.split('\n').length+1} bind:value={draft.scenario} readonly={physicalTest&&readOnly} on:input={changed} spellcheck="false"></textarea>

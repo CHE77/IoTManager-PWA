@@ -237,3 +237,29 @@ test('physical read-only transports never start the Web Lab transaction workflow
  await assert.rejects(save(),/отключена/);
  assert.deepEqual(sent,[]);
 });
+
+test('explicit order overrides saved weight including zero in reviewed draft and chart preview',()=>{
+ const source=fixture();
+ source.config[0].order=1;
+ source.config[1].order=5;
+ source.layout=makeLayout(source.config,source.widgets,source.settings);
+ const draft=newDraft(source);
+ draft.config[1].order=0;
+ const review=reviewDraft(source,draft);
+ assert.equal(review.reordered,false);
+ assert.deepEqual(review.layout.map(w=>[w.topic.split('/').pop(),w.w,w.order]),[['b',undefined,0],['b-date',undefined,1],['a',1,2]]);
+ assert.deepEqual(review.changes[0].fields,[{label:'Порядок',before:5,after:0}]);
+ assert.deepEqual(previewDraft(source,draft).draft.pages[0].rows.map(r=>r.id),['b','b','a']);
+ assert.deepEqual(source.layout.map(w=>w.w),[1,5,5]);
+});
+
+test('old unweighted Web Lab layouts require exact legacy match before upgrade',()=>{
+ const source=fixture();
+ source.config[0].order=4;
+ source.config[1].order=1;
+ const draft=newDraft(source);
+ draft.config[0].descr='Updated';
+ assert.deepEqual(reviewDraft(source,draft).layout.map(row=>row.w),[1,1,4]);
+ source.layout[0].descr='unrelated change';
+ assert.throws(()=>reviewDraft(source,draft),/Исходная раскладка/);
+});

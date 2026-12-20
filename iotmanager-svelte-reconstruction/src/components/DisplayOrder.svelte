@@ -61,6 +61,7 @@
 </script>
 {#if order.length||ids.length>1}
  {#if !validOrder(ids)}<p role="status">Для изменения порядка нужны уникальные ID длиной до 128 символов.</p>{/if}
+ {#if order.length}<p class="custom">Задан свой порядок. «Сбросить» вернёт порядок устройства.</p>{/if}
  <button type="button" class="arrange" disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">Порядок элементов</button>
 {/if}
 <dialog bind:this={dialog} aria-label="Порядок элементов" on:close={()=>editing=null}>
@@ -114,6 +115,7 @@
  button{height:auto;min-height:44px;padding:6px 10px;border:1px solid #aec4ca;border-radius:6px;background:white;color:#175e59;font-size:14px;cursor:pointer}
  button:disabled{opacity:.35;cursor:default}
  li button{width:44px;flex-shrink:0;font-size:22px}
+ .custom{margin:4px 0}
  .arrange{margin:4px 0 10px}
  footer{flex-wrap:wrap;border-top:1px solid #dde5e8;justify-content:flex-end}
  footer button:first-child{margin-right:auto}

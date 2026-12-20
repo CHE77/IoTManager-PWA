@@ -1,11 +1,12 @@
 <script>
  import ModuleInfo from "./ModuleInfo.svelte";
  import {modifierValue} from '../lib/configDraft.js';
+ export let editableOrder=false;
  export let onValid=()=>{};
  let invalid=new Map();
  export let item; export let removable=true; export let physicalTest=false; export let widgets=[]; export let onChange=()=>{}; export let onRemove=()=>{}; export let onOrder=()=>{};
  let expanded=false,info=false,modifier=false,key='',value='',error='';
- const hidden=new Set(['type','subtype','id','widget','page','descr','show','customModifiers']);
+ const hidden=new Set(['type','subtype','id','widget','page','descr','show','customModifiers','order']);
  function change(k,v){onChange({...item,[k]:v})}
  function addModifier(){if(Object.hasOwn(item,key)||!key.trim()||hidden.has(key)||['__proto__','constructor','prototype'].includes(key)){error='Недопустимое имя';return}change(key,value);key='';value='';modifier=false;error=''}
  function editValue(k,v){
@@ -23,7 +24,18 @@
 <td><button class="small icon-action danger" aria-label="Удалить" title="Удалить" disabled={!removable} on:click={onRemove}>×</button></td>
 <td><button class="small icon-action info-action" aria-label="Информация" title="Информация" on:click={()=>info=true}>i</button></td></tr>
 {#if info}<tr><td colspan="8"><ModuleInfo {item} onClose={()=>info=false}/></td></tr>{/if}
-{#if expanded}<tr><td colspan="8"><div class="modifiers">{#each Object.entries(item).filter(([k])=>!hidden.has(k)) as [k,v]}<div class="modifier"><label for={'mod-'+item.id+'-'+k}>{#if k.startsWith('btn-')}<button class="small" on:click={()=>onOrder(item.id,k.slice(4),v)}>{k.slice(4)}</button>{:else}{k}{/if}</label>{#if !k.startsWith('btn-')||v!=='nil'}<input id={'mod-'+item.id+'-'+k} value={invalid.get(k)?.value??(typeof v==='object'?JSON.stringify(v):v??'')} aria-invalid={invalid.has(k)} on:change={e=>editValue(k,e.currentTarget.value)}>{#if invalid.has(k)}<span role="alert" class="error">{invalid.get(k).message}</span>{/if}{/if}</div>{/each}<div class="modifier"><span>Свой модификатор</span><button class="small" on:click={()=>modifier=!modifier}>+</button></div>{#if modifier}<div class="modifier"><input aria-label="Имя модификатора" placeholder="Имя" bind:value={key}><input aria-label="Значение модификатора" placeholder="Значение" bind:value><button on:click={addModifier}>✓</button></div>{/if}{#if error}<p class="error">{error}</p>{/if}</div></td></tr>{/if}
+{#if expanded}<tr><td colspan="8"><div class="modifiers">
+ <div class="modifier">
+  <label for={'mod-'+item.id+'-order'}>Порядок (order)</label>
+  <input id={'mod-'+item.id+'-order'} type="number" step="any" value={item.order??0}
+   disabled={!editableOrder} on:change={e=>{
+    const value=e.currentTarget.valueAsNumber;
+    if(Number.isFinite(value))change('order',typeof item.order==='string'?String(value):value);
+    else e.currentTarget.value=item.order??0;
+   }}/>
+  <small>Меньшие числа идут первыми. При совпадении — по названию.</small>
+ </div>
+ {#each Object.entries(item).filter(([k])=>!hidden.has(k)) as [k,v]}<div class="modifier"><label for={'mod-'+item.id+'-'+k}>{#if k.startsWith('btn-')}<button class="small" on:click={()=>onOrder(item.id,k.slice(4),v)}>{k.slice(4)}</button>{:else}{k}{/if}</label>{#if !k.startsWith('btn-')||v!=='nil'}<input id={'mod-'+item.id+'-'+k} value={invalid.get(k)?.value??(typeof v==='object'?JSON.stringify(v):v??'')} aria-invalid={invalid.has(k)} on:change={e=>editValue(k,e.currentTarget.value)}>{#if invalid.has(k)}<span role="alert" class="error">{invalid.get(k).message}</span>{/if}{/if}</div>{/each}<div class="modifier"><span>Свой модификатор</span><button class="small" on:click={()=>modifier=!modifier}>+</button></div>{#if modifier}<div class="modifier"><input aria-label="Имя модификатора" placeholder="Имя" bind:value={key}><input aria-label="Значение модификатора" placeholder="Значение" bind:value><button on:click={addModifier}>✓</button></div>{/if}{#if error}<p class="error">{error}</p>{/if}</div></td></tr>{/if}
 
 <style>
  @media(max-width:639px){

@@ -20,6 +20,6 @@ export function inspectLayout(model,actual){
  if(identityMissing.length)return {ok:false,detail:'Нет обязательных полей настроек: '+identityMissing.join(', ')+'. Генерация не выполнена.',summary:{identityMissing},generated:null};
  let generated;try{generated=JSON.parse(JSON.stringify(makeLayout(cleanConfig(model.config),model.widgets,model.settings,actual)))}catch{return {ok:false,detail:'Ошибка генерации: проверьте структуру config и каталога widgets.',summary:null,generated:null}}
  const s=compareLayouts(generated,actual);const fields=Object.entries(s.fieldCounts).map(([k,n])=>`${k}: ${n}`).join(', ');
- const detail=s.equal?'Совпадает с сохранённым layout (ширина w сохраняется из исходной раскладки)' :`Сгенерировано ${s.generated}, сохранено ${s.saved}; отсутствуют в сохранённом ${s.missing}, лишние ${s.extra}, изменены ${s.changed}, смещены ${s.moved}. Сопоставление: ${s.matchBy==='topic'?'по topic':'по индексу'}.${fields?' Поля: '+fields+'.':''}`;
+ const detail=s.equal?'Совпадает с сохранённой раскладкой и порядком виджетов' :`Сгенерировано ${s.generated}, сохранено ${s.saved}; отсутствуют в сохранённом ${s.missing}, лишние ${s.extra}, изменены ${s.changed}, смещены ${s.moved}. Сопоставление: ${s.matchBy==='topic'?'по topic':'по индексу'}.${fields?' Поля: '+fields+'.':''}`;
  return {ok:s.equal,detail,summary:s,generated};
 }

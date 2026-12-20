@@ -76,11 +76,14 @@ function labLayout(source,config){
   if(seen.has(row.topic))throw Error('Совпадают адреса виджетов. Проверьте ID и поля даты графиков.');
   seen.add(row.topic);
   const previous=old.get(row.topic);
-  return previous&&previous.name===row.name&&previous.widget===row.widget?{...clone(previous),...row}:row;
+  if(!previous||previous.name!==row.name||previous.widget!==row.widget)return row;
+  const metadata=clone(previous);
+  delete metadata.w;
+  return {...metadata,...row};
  });
 }
 
-const labels={subtype:'Модуль',type:'Тип',widget:'Виджет',descr:'Название',page:'Вкладка'};
+const labels={order:'Порядок',subtype:'Модуль',type:'Тип',widget:'Виджет',descr:'Название',page:'Вкладка'};
 function diffRows(before,after){
  const old=new Map(before.map(row=>[row.id,row]));
  const changes=[];
@@ -112,7 +115,10 @@ function draftLayout(source,draft){
  const config=cleanConfig(draft.config),scenario=draft.scenario;
  const previous=cleanConfig(source.config);
  validateRows(source,config);
- if(!same(labLayout(source,previous),source.layout))
+ // Older Web Lab versions omitted all weights and sorted by description.
+ const legacy=!source.layout.some(row=>Object.hasOwn(row,'w'))&&previous.some(row=>Object.hasOwn(row,'order'));
+ if(!same(labLayout(source,previous),source.layout)&&
+    !(legacy&&same(labLayout(source,previous.map(({order,...row})=>row)),source.layout)))
   throw Error('Исходная раскладка отличается от каталога. Автоматическая перезапись отменена.');
  const layout=labLayout(source,config);
  return {config,scenario,layout,previous};

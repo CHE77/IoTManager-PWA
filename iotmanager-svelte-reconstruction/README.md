@@ -238,8 +238,13 @@ npm run compare:layout -- ~/Downloads/iotmanager-config-backup.json
 
 Exit status 0 = equal, 1 = mismatch or generation failure, 2 = invalid/unreadable backup. This comparison does not establish whether the saved layout is stale, manually edited or produced by a different firmware revision. Inspect the actual differences before changing the generator or enabling hardware writes.
 
-### 0.11.7 — preserve layout width metadata
-The physical ESP8266 backup showed three identical generated/saved widgets except that saved rows contained numeric `w: 1`. The upstream `wt()` generator does not itself set `w`. The reconstruction now preserves a finite positive numeric width from a uniquely matching previous topic with the same template name and widget type. In layouts that already use width metadata, new widgets default to `w: 1` unless the template supplies a width. This is a reconstruction policy based on the observed backup, not a proven universal rule of the original UI. Legacy layouts without widths retain the previous behavior. All other fields and ordering still undergo strict comparison. Diagnostics regenerates content while preserving width metadata; it does not independently infer the existing widget widths from config. The transaction candidate uses the freshly read expected layout as its width source; physical ESP writes and controls remain blocked. The actual supplied backup was compared offline successfully. Original `export.json` (JSON plus `scenario=>` suffix) imports with identical config and scenario. No backup or device identifiers from the user are bundled in this release.
+### Локальная сеть и порядок элементов · client.13
+
+В основной PWA откройте «Локальная сеть», укажите частный IPv4-адрес ESP и нажмите «Открыть панель». Просмотр использует WebSocket контроллера на порту 81. Браузер может запросить разрешение на доступ к локальной сети. Для работы нужен доступ к контроллеру из вашей сети. Адрес не сохраняется. Команды устройству и запросы конфигурации с этой панели не отправляются.
+
+При создании элемента берётся `order` из шаблона `items.json`. Меньшие значения идут первыми. При равенстве весов используется название. В раскладке МК ненулевой вес хранится в `w`, а `order` обозначает итоговый индекс с нуля. Поле даты перемещается с графиком. Прежняя трактовка `w` как ширины была ошибочной.
+
+В конфигураторе доступен модификатор «Порядок (order)». Сохранение изменений доступно в Web Lab с проверкой черновика. Для ESP действуют прежние ограничения записи. Кнопка «Порядок элементов» задаёт приоритетное расположение только в этом браузере. «Сбросить» возвращает порядок устройства.
 
 ## 0.12.0 — первое управление физическим ESP8266
 

@@ -39,6 +39,26 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.device.snapshot['revision'],2)
         await ws.close()
 
+    async def test_reviewed_order_and_chart_date(self):
+        ws=await self.client.ws_connect('/ws')
+        self.device.widgets.append({'name':'trend','widget':'chart'})
+        p={**self.payload(),'expectedRevision':0}
+        p['config'][0].update(order=7,descr='A')
+        p['config'][1].update(order=1,descr='Z',widget='trend')
+        p['layout']=self.device.make_layout(p['config'])
+        self.assertEqual([(w.get('w'),w['order']) for w in p['layout']],[(1,0),(1,1),(7,2)])
+        self.assertEqual(p['layout'][1]['topic'],p['layout'][0]['topic']+'-date')
+        await self.tx(ws,'/txprepare',p)
+        await self.tx(ws,'/txcommit',{'id':p['id']})
+        q={**self.payload(),'expectedRevision':1}
+        q['config'][0]['order']=0
+        q['layout']=self.device.make_layout(q['config'])
+        self.assertNotIn('w',q['layout'][0])
+        await self.tx(ws,'/txprepare',q)
+        await self.tx(ws,'/txcommit',{'id':q['id']})
+        self.assertEqual(self.device.snapshot['layout'],q['layout'])
+        await ws.close()
+
     async def test_reviewed_layout_preserves_custom_metadata(self):
         ws=await self.client.ws_connect('/ws')
         for row in self.device.snapshot['layout']:

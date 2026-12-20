@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {LabTransport} from '../src/lib/transport.js';import {targetFor} from '../src/lib/target.js';import {proxies} from '../scripts/proxy.mjs';import {sanitizeTrace} from '../scripts/trace.mjs';import {inspectDevice} from '../src/lib/diagnostics.js';
+import {LabTransport} from '../src/lib/transport.js';import {targetFor,localDashboardUrl} from '../src/lib/target.js';import {proxies} from '../scripts/proxy.mjs';import {sanitizeTrace} from '../scripts/trace.mjs';import {inspectDevice} from '../src/lib/diagnostics.js';
 const enc=new TextEncoder(),packet=(h,v)=>enc.encode(h+'|0012|'+JSON.stringify(v));
 class Fake{static all=[];constructor(){Fake.all.push(this);this.readyState=0;this.sent=[];queueMicrotask(()=>{this.readyState=1;this.onopen?.()})}send(w){this.sent.push(w);if(w.startsWith('/auth|'))queueMicrotask(()=>this.onmessage?.({data:'/authok|'}));else if(w==='/list|')queueMicrotask(()=>this.onmessage?.({data:packet('settin',{id:'ESP'})}))}close(){this.readyState=3;this.onclose?.({code:1006})}}
 test('ESP-only ignores stale lab or MQTT URL and disables lab proxies',()=>{for(const query of ['', '?mode=lab','?mode=mqtt','?mode=esp-proxy'])assert.equal(targetFor(new URL('http://127.0.0.1:5174/'+query),true).mode,'esp-proxy');const p=proxies({IOTM_ESP_ONLY:'1',IOTM_ESP_HOST:'192.168.1.2'});assert.ok(p['/esp-ws']);assert.equal(p['/ws'],undefined);assert.equal(p['/lab-fs'],undefined)});
@@ -7,3 +7,10 @@ test('fresh token is obtained and authenticated before protected request on repl
 test('protected request not sent after loss of authorization when no credentials exist',async()=>{const t=new LabTransport('unused',Fake,true);try{await t.authenticate('initial');t.socket.close();t.nextConnectAt=0;await assert.rejects(t.request('/list',['settin']),/повторная авторизация/);assert.deepEqual(t.socket.sent,[]);t.tokenProvider=async()=>null;await assert.rejects(t.request('/list',['settin']),/повторная авторизация/)}finally{t.close()}});
 test('diagnostics stops reconnect cascade after WS disconnect, still tests HTTP',async()=>{const t={readOnly:true,socket:{readyState:1},loadConfig:async()=>{t.socket.readyState=3;throw Object.assign(Error('closed'),{diagnostic:'Соединение WebSocket закрыто'})},loadDashboard:()=>assert.fail('unexpected reconnect'),loadSystem:()=>assert.fail('unexpected reconnect'),request:()=>assert.fail('unexpected reconnect')};const {report}=await inspectDevice(t,{list:async()=>[]});assert.equal(report.checks[0].detail,'Соединение WebSocket закрыто');assert.match(report.checks[1].detail,/Пропущено/);assert.equal(report.checks.find(c=>c.name==='HTTP /list').ok,true)});
 test('auth and missing frame trace accepted without token or packet data',()=>{assert.deepEqual(sanitizeTrace({event:'auth_ok',token:'secret'}),{event:'auth_ok'});assert.deepEqual(sanitizeTrace({event:'missing_frame',header:'settin',data:'secret'}),{event:'missing_frame',header:'settin'})});
+
+test('LAN display accepts one private IPv4 address and fixes the WS port',()=>{
+ for(const host of ['10.0.0.1','192.168.1.2','172.16.0.1','172.31.255.1'])
+  assert.equal(localDashboardUrl(host),'ws://'+host+':81');
+ for(const input of ['','127.0.0.1','172.32.1.1','172.15.1.1','192.168.0.256','192.168.0.01','10.0.0.1:81','10.0.0.1/','example.invalid','https://10.0.0.1'])
+  assert.equal(localDashboardUrl(input),null);
+});

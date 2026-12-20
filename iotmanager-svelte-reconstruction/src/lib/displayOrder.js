@@ -1,7 +1,9 @@
+import {compareItems,itemWeight} from './config.js';
+
 // A browser preference only. Never reorder a device snapshot or a transaction.
 export function orderKey(mode,root,profile) {
  if(!root || !root.includes('/') || root.endsWith('/'))return '';
- const key=[mode,root];
+ const key=[mode==='esp-proxy'?'esp':mode,root];
  if(profile){
   try{
    const url=new URL(profile.url);
@@ -52,6 +54,12 @@ export function dashboardItems(layout){
  for(const item of items){
   const date=dates.get(item.widget.topic+'-date');
   if(item.widget.widget==='chart'&&date&&date.page===item.widget.page)item.date=date;
+ }
+ // MQTT Classic and legacy layouts can have explicit indices without weights.
+ if(items.some(row=>Object.hasOwn(row.widget,'w'))){
+  items.sort((a,b)=>compareItems({order:a.widget.w,descr:a.widget.descr},{order:b.widget.w,descr:b.widget.descr}));
+ }else if(items.some(row=>Object.hasOwn(row.widget,'order'))){
+  items.sort((a,b)=>itemWeight(a.widget.order)-itemWeight(b.widget.order));
  }
  return items;
 }

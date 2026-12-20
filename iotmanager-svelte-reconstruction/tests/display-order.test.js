@@ -47,3 +47,11 @@ test('chart and date move as one without consuming independent date fields',()=>
  assert.equal(dashboardItems([chart,{...date,page:'Дача'}]).length,2);
  assert.equal(dashboardItems([chart,{...date,name:'other'}]).length,2);
 });
+
+test('LAN uses controller weight and description, and final indices for legacy rows',()=>{
+ const row=(topic,descr,w,order)=>({topic,descr,w,order,widget:'anydata'});
+ const layout=[row('a','A',4,2),row('b','B',1,1),row('c','A',1,0),row('d','D',undefined,3)];
+ assert.deepEqual(dashboardItems(layout).map(x=>x.id),['d','c','b','a']);
+ assert.deepEqual(dashboardItems(layout.map(({w,...rest})=>rest)).map(x=>x.id),['c','b','a','d']);
+ assert.equal(layout[0].topic,'a');
+});

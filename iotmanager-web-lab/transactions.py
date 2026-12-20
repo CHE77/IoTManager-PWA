@@ -10,6 +10,25 @@ def payload_hash(data):
 def baseline(device):
     return dict(config=device.snapshot['config'],scenario=device.snapshot['scenario'],items=device.items,widgets=device.widgets,identity={k:device.settings[k] for k in ('id','mqttPrefix')})
 
+def set_order(row, value):
+    import math
+    try:
+        weight=float(value) if type(value) in (int,float,str) else 0
+    except (OverflowError,ValueError):
+        weight=0
+    if weight and math.isfinite(weight):
+        row['w']=int(weight) if weight.is_integer() else weight
+    else:
+        row.pop('w',None)
+
+
+def sort_layout(layout):
+    # Match JavaScript's UTF-16 comparison even for non-BMP labels.
+    layout.sort(key=lambda row:(row.get('w',0),row.get('descr','').encode('utf-16-be')))
+    for index,row in enumerate(layout):
+        row['order']=index
+
+
 def reviewed_layout(device, config):
     """Rebuild a reviewed lab draft, retaining metadata only on the same binding."""
     ids={row['id'] for row in config}
@@ -33,18 +52,21 @@ def reviewed_layout(device, config):
     layout=device.make_layout(config)
     if len(old)!=len(previous) or len({row['topic'] for row in layout})!=len(layout):
         raise ValueError('Duplicate widget topic')
-    def width(row):
-        return type(row.get('w')) in (int,float) and row['w']>0
-    widths=any(map(width,previous))
+    explicit={device.topic(x['id']) for x in config if 'order' in x}
+    legacy_default=1 if not explicit and any(row.get('w',0)>0 for row in previous) else 0
     for index,row in enumerate(layout):
         saved=old.get(row['topic'])
+        weight=row.get('w',legacy_default)
         if saved and saved.get('name')==row.get('name') and saved.get('widget')==row.get('widget'):
-            if width(saved):
-                row['w']=saved['w']
+            if row['topic'] not in explicit and saved.get('w'):
+                weight=saved['w']
             row={**saved,**row}
-        if widths:
-            row.setdefault('w',1)
+        set_order(row,weight)
         layout[index]=row
+        if row.get('widget')=='chart' and row.get('type')!='bar':
+            explicit.add(row['topic']+'-date')
+            set_order(layout[index+1],weight)
+    sort_layout(layout)
     return layout
 
 
