@@ -8,6 +8,7 @@
  import {layoutRoot,orderKey,readPresentation,displayLayout} from '../lib/displayOrder.js';
  import {chartPacket,mergeChart} from '../lib/charts.js';
 
+ export let dashboard=null;
  let configuring=false,reading=false;
  // Re-read local overrides when returning from the configurator.
  $: key=layout?orderKey('esp',layoutRoot(layout)):'';
@@ -87,7 +88,7 @@
 {#if layout&&configuring}
  <LocalConfigurator {transport} {layout} {address} onBusy={value=>reading=value}/>
 {:else if layout}
- <Dashboard layout={shown} {values} {charts} readOnly storageKey={key}/>
+ <Dashboard bind:this={dashboard} tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
 {/if}
 <style>
  nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}

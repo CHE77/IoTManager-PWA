@@ -5,14 +5,20 @@
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import LocalDashboard from './LocalDashboard.svelte';
- let localView=false;
+ let localView=false,mqttPanel=null,lanPanel=null;
+ $: panel=localView?lanPanel:mqttPanel;
  import {orderKey} from '../lib/displayOrder.js';
  import Panel from './Panel.svelte';import Dashboard from './Dashboard.svelte';
  import SettingsSafe from './SettingsSafe.svelte';
  import {classicOptions,classicPacket,emptyClassic,classicControllableIds,classicControlCommand,classicControlMode,classicControlObserved,classicDiscoveryOptions,classicDiscoveryPacket,emptyClassicFleet,reduceClassicFleet,classicLivePacket,finishClassicProbe,classicBrokerLost,classicAvailability,tickClassicHeartbeat,classicNeedsProbe,beginClassicProbe,classicNameView,CLASSIC_PROBE_INTERVAL,CLASSIC_PROBE_WINDOW} from '../lib/mqttClassic.js';
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
- let client=null,epoch=0,broker='offline',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
+ let client=null,epoch=0,broker='idle',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
+ const statuses={idle:'Не подключено',connecting:'Подключение…',disconnected:'Отключено',failed:'Ошибка подключения',online:'Подключено'};
+ $: status=broker==='online'&&!ready?'Подписка…':statuses[broker];
+ function deviceStatus(device,state){
+  return state==='online'?classicAvailability(device,true):'Нет подключения MQTT';
+ }
  let pending=null,controlTimer=null,controlNotice='',requiresRefresh=false;
  let autoProbe=null,probe=null,nextProbeAt=0,extendedNotice='';
  let profiles=[],profileName='Домашний MQTT',savedName='',profileNotice='',activeScope=null;
@@ -22,7 +28,7 @@
  function scope(){return normalizeClassicProfile({name:profileName,url,prefix,id,username:user,discovery});}
  function matchesProfile(p,url,prefix,id,user,discovery){try{return sameClassicScope(p,normalizeClassicProfile({name:'scope',url,prefix,id,username:user,discovery}))}catch{return false}}
  function applyStore(d){profiles=d.profiles;savedName=d.selected;}
- function loadProfile(p){profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;activeScope=null;notice='';error='';controlNotice='';profileNotice='Профиль загружен. Введите пароль и подключитесь.';}
+ function loadProfile(p){profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;activeScope=null;notice='';error='';controlNotice='';broker='idle';profileNotice='Профиль загружен.';}
  function chooseProfile(name){if(client||loading||!name)return;try{const d=selectClassicProfile(localStorage,name);applyStore(d);loadProfile(d.profiles.find(p=>p.name===name));}catch(e){profileNotice=e.message;}}
  function saveConnection(){
   try{
@@ -60,17 +66,21 @@
  $: data=entry?.data||emptyClassic();
  $: chartView=classicChartView(data);
  $: lastMessage=entry?.lastSeen!=null?new Date(entry.lastSeen).toLocaleTimeString():'';
- $: availability=classicAvailability(entry,broker==='online');
+ $: availability=deviceStatus(entry,broker);
  $: activeOpts=discovery?(selected&&opts?{...opts,id:selected,root:opts.prefix+'/'+selected}:null):opts;
  $: controlIds=ready&&broker==='online'&&!loading&&!pending&&!requiresRefresh&&!entry?.needsSync?classicControllableIds(activeOpts,data):[];
  function finishControl(kind,message){clearTimeout(controlTimer);controlTimer=null;pending=null;controlNotice=message;trace('control_result',{kind});if(!['confirmed','sent_action'].includes(kind)){requiresRefresh=true;}}
- function disconnect(){if(pending)finishControl('unknown','Связь прервана. Результат неизвестен; повторной отправки нет.');requiresRefresh=false;epoch++;clearTimeout(timer);clearInterval(autoProbe);timer=null;autoProbe=null;probe=null;const old=client;client=null;old?.end(true);broker='offline';ready=false;loading=false;fleet=classicBrokerLost(fleet);password='';}
- function fail(message){disconnect();error=message;}
- async function connect(){if(client||loading)return;error='';notice='';controlNotice='';extendedNotice='';loading=true;const e=++epoch;try{
+ function disconnect(){if(pending)finishControl('unknown','Связь прервана. Результат неизвестен; повторной отправки нет.');requiresRefresh=false;epoch++;clearTimeout(timer);clearInterval(autoProbe);timer=null;autoProbe=null;probe=null;const old=client;client=null;old?.end(true);broker='disconnected';notice='';extendedNotice='';error='';ready=false;loading=false;fleet=classicBrokerLost(fleet);password='';}
+ function fail(message){disconnect();broker='failed';error=message;}
+ async function connect(){if(client||loading)return;error='';notice='';controlNotice='';extendedNotice='';profileNotice='';broker='connecting';loading=true;const e=++epoch;try{
   opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});const stored=profiles.find(p=>p.name===savedName);fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();selected=discovery?(fleet.has(selected)?selected:[...fleet.keys()][0]||''):opts.id;if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});const mqtt=await import('mqtt');if(e!==epoch)return;
   const c=client=mqtt.connect(opts.endpoint,{username:activeScope.username||undefined,password:password||undefined,clientId:'iotm-classic-'+crypto.randomUUID(),protocolVersion:4,clean:true,reconnectPeriod:0,connectTimeout:7000,queueQoSZero:false});password='';
-  c.on('error',()=>{if(e===epoch)fail('Ошибка MQTT: проверьте адрес, учётные данные и ACL брокера.')});
-  c.on('close',()=>{if(e===epoch)fail('Соединение с брокером закрыто. Подключитесь заново.')});
+  c.on('error',err=>{
+   if(e!==epoch)return;
+   if(err.code===4||err.code===5)return fail('Брокер отклонил вход. Проверьте пользователя, пароль и права доступа.');
+   fail(broker==='online'?'Связь с брокером прервана. Подключитесь заново.':'Не удалось подключиться. Проверьте адрес WebSocket и доступность брокера.');
+  });
+  c.on('close',()=>{if(e===epoch)fail(broker==='online'?'Связь с брокером прервана. Подключитесь заново.':'Соединение закрыто до подтверждения MQTT. Проверьте адрес WebSocket и параметры входа.')});
   c.on('message',(topic,bytes,packet)=>{if(e!==epoch||broker!=='online')return;
    const event=discovery?classicDiscoveryPacket(opts,topic,bytes,packet.retain):(()=>{const p=classicPacket(opts,topic,bytes,packet.retain);return p?{device:opts.id,packet:p}:null})();
    if(!event)return;const p=event.packet;
@@ -149,14 +159,20 @@
  onDestroy(disconnect);
 </script>
 <svelte:document on:visibilitychange={resume}/>
-<header><strong>IoT Manager · {localView?'Локальная сеть':'MQTT Classic'}</strong><span class="lab-label">{version}</span>{#if !localView}<span class="connection" class:online={broker==='online'}>Брокер: {broker}</span>{/if}</header>
+<header>
+ {#if panel}<button type="button" class="menu-toggle" aria-label="Меню вкладок" aria-haspopup="dialog" on:click={()=>panel.openMenu()}><span aria-hidden="true"></span></button>{/if}
+ <strong>IoT Manager · {localView?'Локальная сеть':'MQTT Classic'}</strong><span class="lab-label">{version}</span>{#if !localView}<span class="connection" role="status" class:online={ready} class:failed={broker==='failed'}>MQTT · {status}</span>{/if}
+</header>
 <main>
 <p><button class="local-view" disabled={!!pending} on:click={()=>localView=!localView}>{localView?'Вернуться к MQTT':'Локальная сеть'}</button>
  {#if !localView&&import.meta.env.DEV}<a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a>{/if}</p>
 {#if localView}
- <LocalDashboard/>
+ <LocalDashboard bind:dashboard={lanPanel}/>
 {:else}
-<Panel title="Прямое подключение MQTT"><p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
+<Panel title="Прямое подключение MQTT">
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if !client&&!loading}<p>Проверьте профиль, введите пароль, если он нужен, и нажмите «Подключить».</p>{/if}
+<p>Штатный протокол прошивки, без Web Lab bridge. Управление виджетами выбранного контроллера по ACL брокера. HELLO рассылается всем устройствам с этим префиксом.</p>
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
 <label class="setting-row">Имя профиля<input bind:value={profileName} maxlength="80"/></label>
 <button type="button" on:click={saveConnection}>Сохранить профиль</button> <button type="button" disabled={!!client||loading||!savedName} on:click={removeProfile}>Удалить профиль</button>
@@ -170,7 +186,7 @@
 <label class="setting-row">Пароль<input type="password" bind:value={password} disabled={!!client||loading} autocomplete="current-password"/></label>
 <button disabled={!!client||loading}>Подключить</button> <button type="button" disabled={!client&&!loading} on:click={disconnect}>Отключить</button> <button type="button" disabled={!ready||loading||!!pending} on:click={()=>refresh()}>Обновить (HELLO)</button>
 </form><p class="hint">Для удалённого брокера необходим WSS. В профиле этого браузера хранятся адрес, пользователь, список устройств и последнее имя из свежей публикации /info с временем получения. Пароль не сохраняется; при новом подключении его нужно ввести снова. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
-{#if error}<p class="error">{error}</p>{/if}{#if extendedNotice}<p class="notice">{extendedNotice}</p>{/if}{#if notice}<p class="notice">{notice}</p>{/if}
+{#if extendedNotice}<p class="notice">{extendedNotice}</p>{/if}{#if notice}<p class="notice">{notice}</p>{/if}
 <p>Контроллер: <bdi>{label.name}</bdi>{label.cached?' (из профиля)':''} · {availability} · Виджетов: {data.layout.length} · Значений: {Object.keys(data.values).length} · Последнее сообщение: {lastMessage||'—'}</p><p class="hint">Heartbeat каждые 15 секунд: задержка от 35 с, нет связи от 50 с. Для старых устройств остаётся HELLO каждые 60 с (окно 5 с). Если все известные устройства присылают heartbeat, периодический HELLO не нужен. Ручной HELLO обновляет виджеты и историю; во время запроса команды временно недоступны. Offline от LWT отличается от отсутствия ответа. Статус брокера не является статусом контроллера. Устаревшие retained-значения виджетов игнорируются. История графиков принимается при HELLO и последующих публикациях. Запись конфигурации через Classic отключена.</p></Panel>
 {#if discovery}
 <Panel title="Обнаруженные контроллеры">
@@ -179,10 +195,10 @@
 {@const saved=savedDevices.get(device)}
 {@const row=classicNameView(entry,saved,device,broker==='online')}
 <button type="button" disabled={!!pending||device===selected} on:click={()=>selectDevice(device)}><bdi>{row.name}</bdi>{device===selected?' · выбран':''}</button>
-<span> · {row.cached?'из профиля · '+device+' · ':entry.info?.name||saved?.name?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {classicAvailability(entry,broker==='online')}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
+<span> · {row.cached?'из профиля · '+device+' · ':entry.info?.name||saved?.name?device+' · ':''}{entry.data.layout.length} видж. · {Object.keys(entry.data.values).length} знач. · {deviceStatus(entry,broker)}{entry.lastSeen?' · '+new Date(entry.lastSeen).toLocaleTimeString():''}</span>
 {#if !entry.info?.name&&saved}<label> Локальное имя (старые прошивки) <input aria-label={'Локальное имя '+device} value={saved.name||''} maxlength="80" on:change={e=>renameDevice(device,e.currentTarget.value)}/></label>{/if}{#if saved} <button type="button" disabled={!!client||loading} on:click={()=>forgetDevice(device)}>Забыть</button>{/if}<br/>
 {/each}
-{#if !visibleFleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
+{#if ready&&!loading&&!visibleFleet.size}<p>Нет сообщений контроллеров. Проверьте ACL и MQTT-префикс, затем обновите HELLO.</p>{/if}
 </Panel>
 {/if}
 {#if entry}
@@ -220,7 +236,7 @@
 {#if controlNotice}<p class="notice" role="status">{controlNotice}</p>{/if}
 </Panel>
 {#if data.layout.some(w=>w.widget==='chart')}<Panel title="История графиков"><p class="hint">Точек в памяти: {chartView.count}. {chartView.truncated?'Старые точки обрезаны по лимиту. ':''}Данные получены от контроллера, полнота истории не гарантирована. {availability}. История не сохраняется при закрытии страницы. Выбор даты графика пока отключён.</p></Panel>{/if}
-<Dashboard storageKey={orderKey('classic',prefix+'/'+currentDevice,activeScope||savedProfile)} layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
+<Dashboard bind:this={mqttPanel} tabMenu storageKey={orderKey('classic',prefix+'/'+currentDevice,activeScope||savedProfile)} layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
 {/if}
 </main>
 <style>
@@ -229,13 +245,15 @@
 .device-info dt{font-weight:500;overflow-wrap:anywhere;}
 .device-info dd{margin:0;overflow-wrap:anywhere;}
 header{height:auto;min-height:48px;flex-wrap:wrap;padding-block:8px}
+header .connection:not(.online){color:#52666d}
+header .connection.failed:not(.online){color:#b91c1c}
 header .lab-label{display:inline;color:#52666d}
 bdi{white-space:pre-wrap;overflow-wrap:anywhere}
 main :global(button){max-width:100%;white-space:normal;overflow-wrap:anywhere}
 main{overflow-wrap:anywhere}
 @media(max-width:639px){
  header{gap:4px 10px}
- header strong{width:100%}
+ header strong{flex:1 1 calc(100% - 64px)}
  main :global(button){min-height:44px;margin-block:3px}
  main :global(.setting-row input),main :global(.setting-row select){min-height:42px;min-width:0;font-size:16px}
 }

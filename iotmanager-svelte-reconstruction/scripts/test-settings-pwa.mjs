@@ -88,6 +88,7 @@ async function connect(app,client) {
   assert.equal(topic,prefix);
   assert.equal(String(payload),'HELLO');
   assert.equal(packet.retain,false);
+  await app.shows('MQTT · Подключено');
 }
 
 async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
@@ -107,6 +108,8 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await app.evaluate('localStorage.setItem('+JSON.stringify(CLASSIC_PROFILE_KEY)+','+JSON.stringify(saved)+')');
   await app.command('Page.reload');
   await app.click(alias);
+  await app.shows('MQTT · Не подключено');
+  assert.ok(await app.evaluate('!document.body.innerText.includes("Брокер недоступен")'));
 
   await feed.expect('idle');
   const active = await begin(primary,feed,1);
@@ -133,7 +136,7 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await revoke(primary,feed);
 
   await app.click('Отключить');
-  await app.shows('Брокер: offline');
+  await app.shows('MQTT · Отключено');
   // Simulate a broker with an older retained publication between connections.
   await publish(before);
   const restarted = await begin(primary,feed,2);
@@ -150,7 +153,9 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   for (const name of ['first','second']) {
     await client.publishAsync(root+'/config',JSON.stringify({name,order:name==='first'?1:2,widget:'anydata',topic:root+'/'+name,page:'Дом'}));
   }
-  await app.shows('second');
+  await client.publishAsync(root+'/config',JSON.stringify({name:'third',order:3,widget:'anydata',topic:root+'/third',page:'Сад'}));
+  await app.shows('third');
+  await checkTabMenu(app,'Сад','third');
   await changeOrder(app,'second');
   await app.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="second"','Classic order');
   await app.command('Network.emulateNetworkConditions',{
@@ -273,6 +278,39 @@ async function changeOrder(page,id) {
   await page.until('!document.querySelector("dialog[open]")','order saved');
 }
 
+async function checkTabMenu(page,tab,widget) {
+  const open=async()=>{
+    await page.evaluate('document.querySelector("header .menu-toggle").click()');
+    await page.until('document.querySelector(".tab-dialog[open] .drawer")?.getBoundingClientRect().left===0','menu at left edge');
+  };
+  const closed=()=>page.until('!document.querySelector(".tab-dialog[open]")','closed menu');
+  const choose=async name=>{
+    await page.evaluate('[...document.querySelectorAll(".tab-dialog[open] nav button")].find(b=>b.textContent.trim()==='+JSON.stringify(name)+').click()');
+    await closed();
+  };
+  for(const width of [360,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    await open();
+    const buttons=await page.evaluate('[...document.querySelectorAll(".tab-dialog[open] nav button")].map(b=>b.getBoundingClientRect().toJSON())');
+    assert.equal(buttons.length,3);
+    assert.ok(buttons.every((b,i)=>b.x===buttons[0].x&&b.right<=width&&(!i||b.top>=buttons[i-1].bottom)));
+    if(width===360){
+      await page.command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await page.command('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await closed();
+    }else if(width===768){
+      await page.evaluate('document.querySelector(".tab-dialog[open] .shade").click()');
+      await closed();
+    }else await choose(tab);
+  }
+  assert.equal(await page.evaluate('document.querySelectorAll(".dashboard-grid .panel").length'),1);
+  assert.equal(await page.evaluate('document.querySelector(".dashboard-grid .widget span").innerText.trim()'),widget);
+  await open();
+  assert.equal(await page.evaluate('document.querySelector(".tab-dialog[open] [aria-current]").innerText.trim()'),tab);
+  await choose('Все вкладки');
+  assert.equal(await page.evaluate('document.querySelectorAll(".dashboard-grid .panel").length'),2);
+}
+
 async function checkOrderDraft(page) {
   const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(c=>c!=="/pi")])');
   const before=await state();
@@ -354,7 +392,10 @@ async function checkCaptionDraft(page){
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
   await page.click('Панель');
   await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
+  await checkTabMenu(page,'Дом','B');
+  assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
   await page.click('Конфигуратор');
+  await page.until('!document.querySelector("header .menu-toggle")','menu hidden in configurator');
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');
   await page.click('Вернуть вид ESP');
