@@ -1,6 +1,6 @@
 <script>
  import {onMount,onDestroy} from 'svelte';
- import {ordered,orderKey} from '../lib/displayOrder.js';
+ import {ordered,orderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
  import Panel from './Panel.svelte';
@@ -9,8 +9,19 @@
  export let onBusy;
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
+ let fields=new Map();
+ $: shown=(snapshot?.rows??[]).map(row=>displayRow(row,fields));
+ function resetView(){
+  if(!confirm('Вернуть названия, вкладки и порядок с ESP?'))return;
+  try{
+   saveDisplayOrder(orderKey('esp',snapshot.root),[],new Map());
+   fields=new Map();
+   order=[];
+   error='';
+  }catch{error='Не удалось сбросить настройки браузера.'}
+ }
  $: term=query.trim().toLowerCase();
- $: rows=ordered(snapshot?.rows??[],order).filter(row=>!term||
+ $: rows=ordered(shown,order).filter(row=>!term||
   [row.id,row.label,row.subtype,row.page,row.widget].some(value=>value.toLowerCase().includes(term)));
 
  async function load(signIn=false){
@@ -31,6 +42,7 @@
    const result=await transport.readElements(layout);
    if(!active)return;
    login=!result;
+   fields=result?readPresentation(orderKey('esp',result.root)).fields:new Map();
    snapshot=result;
   }catch{
    if(active)error=login?'Вход не выполнен. Проверьте данные и подключение.':
@@ -68,12 +80,13 @@
    <div class="tools">
     <input type="search" aria-label="Поиск элементов" placeholder="ID, название, модуль, вкладка" bind:value={query}/>
     {#if snapshot.rows.length}
-     <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик порядка</button>
+     <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
-    <DisplayOrder items={snapshot.rows} bind:order storageKey={orderKey('esp',snapshot.root)}/>
+    {#if fields.size}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
+    <DisplayOrder items={shown} bind:order storageKey={orderKey('esp',snapshot.root)}/>
    </div>
    {#if draftOpen}
-    <LocalOrderDraft {snapshot} {layout} bind:order onClose={()=>draftOpen=false}/>
+    <LocalOrderDraft {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}
    {#if rows.length}
     <div class="head" aria-hidden="true"><span>Элемент</span><span>Модуль</span><span>Вкладка</span><span>Виджет</span><span>Порядок</span></div>

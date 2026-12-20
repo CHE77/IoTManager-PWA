@@ -1,6 +1,6 @@
 import {compareItems} from './config.js';
 import {previewPanel} from './configDraft.js';
-import {dashboardItems,ordered,validOrder} from './displayOrder.js';
+import {dashboardItems,displayRow,ordered,validCaption,validOrder} from './displayOrder.js';
 
 // Match the live layout once, before editing. Only the safe preview fields
 // survive this step. A chart's generated date has no separate weight.
@@ -38,27 +38,49 @@ function weight(input){
  return n===0&&/[1-9]/.test(value.split(/e/i)[0])?null:n;
 }
 
-export function reviewOrder(source,edits){
- const invalid=new Set(),changes=[];
- const rows=source.rows.map(row=>{
+export function reviewOrder(source,edits,fields=new Map(),savedOrder=[]){
+ const invalid=new Set(),invalidText=new Set(),changes=[],overrides=new Map();
+ const rows=source.rows.map(original=>{
+  const row=displayRow(original,fields);
+  const patch={widget:row.widget};
+  for(const prop of ['descr','page']){
+   if(row[prop]===original[prop]||(!row.widget&&prop==='page'))continue;
+   if(!validCaption(row[prop]))invalidText.add(row.id);
+   patch[prop]=row[prop];
+   changes.push({id:row.id,field:prop,before:original[prop],after:row[prop]});
+  }
+  if(Object.keys(patch).length>1)overrides.set(row.id,patch);
   if(!edits.has(row.id))return row;
   const order=weight(edits.get(row.id));
   if(order===null){invalid.add(row.id);return row}
   if(order!==row.order)changes.push({id:row.id,before:row.order,after:order});
   return {...row,order};
  });
- if(invalid.size)return {invalid,changes,ids:null};
+ const result={invalid,invalidText,changes,overrides};
+ if(invalid.size||invalidText.size)return {...result,ids:null};
  // localRows is already sorted by the old weights. Recover config order for
  // equal weight and equal description, as the embedded stable sort does.
  rows.sort((a,b)=>compareItems(a,b)||a.sourceIndex-b.sourceIndex);
- return {invalid,changes,ids:rows.map(row=>row.id)};
+ // A caption-only change must not undo an existing browser arrangement.
+ const sorted=changes.some(change=>!change.field)?rows:ordered(rows,savedOrder);
+ return {...result,ids:sorted.map(row=>row.id)};
 }
 
 export function orderPreview({original},review){
  if(!review.ids)throw Error('Исправьте значения порядка.');
+ const pages=new Map();
+ for(const group of original.pages){
+  for(const row of group.rows){
+   const patch=review.overrides.get(row.id);
+   const name=(patch?.page??group.name)||'Без вкладки';
+   if(!pages.has(name))pages.set(name,[]);
+   const widget=patch?.descr===undefined?row.widget:{...row.widget,descr:patch.descr};
+   pages.get(name).push({...row,widget});
+  }
+ }
  return {original,draft:{
   count:original.count,
-  pages:original.pages.map(page=>({...page,rows:ordered(page.rows,review.ids)})),
+  pages:[...pages.keys()].sort().map(name=>({name,rows:ordered(pages.get(name),review.ids)})),
   hidden:ordered(original.hidden,review.ids,id=>id)
  }};
 }

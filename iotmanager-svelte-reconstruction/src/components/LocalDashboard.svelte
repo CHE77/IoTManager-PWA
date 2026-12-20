@@ -5,10 +5,13 @@
  import LocalConfigurator from './LocalConfigurator.svelte';
  import {LocalTransport} from '../lib/localConfig.js';
  import {localDashboardUrl} from '../lib/target.js';
- import {layoutRoot,orderKey} from '../lib/displayOrder.js';
+ import {layoutRoot,orderKey,readPresentation,displayLayout} from '../lib/displayOrder.js';
  import {chartPacket,mergeChart} from '../lib/charts.js';
 
  let configuring=false,reading=false;
+ // Re-read local overrides when returning from the configurator.
+ $: key=layout?orderKey('esp',layoutRoot(layout)):'';
+ $: shown=layout&&!configuring?displayLayout(layout,readPresentation(key).fields):[];
  let address='',transport=null,layout=null,values={},charts={},error='';
  function disconnect(){
   const previous=transport;
@@ -84,7 +87,7 @@
 {#if layout&&configuring}
  <LocalConfigurator {transport} {layout} {address} onBusy={value=>reading=value}/>
 {:else if layout}
- <Dashboard {layout} {values} {charts} readOnly storageKey={orderKey('esp',layoutRoot(layout))}/>
+ <Dashboard layout={shown} {values} {charts} readOnly storageKey={key}/>
 {/if}
 <style>
  nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}

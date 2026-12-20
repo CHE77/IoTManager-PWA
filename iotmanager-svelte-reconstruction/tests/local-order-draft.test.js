@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {displayLayout,displayRow,readPresentation,saveDisplayOrder} from '../src/lib/displayOrder.js';
 import {localRows} from '../src/lib/localConfig.js';
 import {orderSource,orderPreview,reviewOrder} from '../src/lib/localOrderDraft.js';
 
@@ -80,4 +81,62 @@ test('a chart with type bar needs no date and a hidden-only layout is valid',()=
  assert.equal(orderSource(snapshot,layout).original.count,3);
  snapshot.rows=snapshot.rows.filter(row=>!row.widget);
  assert.deepEqual(orderSource(snapshot,[]).original.hidden,['aux']);
+});
+
+test('local captions regroup chart and date without changing bindings or source',()=>{
+ const {snapshot,layout}=fixture();
+ const before=structuredClone(layout);
+ const source=orderSource(snapshot,layout);
+ const fields=new Map([['graph',{widget:'trend',descr:'Динамика',page:'Сад'}],
+  ['value',{widget:'text',page:''}],['aux',{widget:'',descr:'Скрытый'}]]);
+ const review=reviewOrder(source,new Map(),fields,['graph','switch','value','aux']);
+ assert.deepEqual(review.ids,['graph','switch','value','aux']);
+ const {draft,original}=orderPreview(source,review);
+ assert.deepEqual(draft.pages.map(p=>p.name),['Без вкладки','Сад']);
+ assert.deepEqual(draft.pages[1].rows.map(row=>row.widget.topic),['graph','graph-date','switch']);
+ assert.equal(draft.pages[1].rows[0].widget.descr,'Динамика');
+ assert.equal(original.pages[0].name,'Дом');
+ assert.deepEqual(draft.hidden,['aux']);
+ assert.equal(displayRow(snapshot.rows[0],fields).label,'Скрытый');
+ const displayed=displayLayout(layout,review.overrides);
+ assert.deepEqual(displayed.map(w=>w.topic),layout.map(w=>w.topic));
+ assert.equal(displayed[3].page,'Сад');
+ assert.equal(displayed[0].descr,'Динамика');
+ assert.equal(displayed[1].page,'');
+ assert.deepEqual(layout,before);
+});
+
+test('caption validation, UTF-8 boundaries and stable weight tie breaking',()=>{
+ const {snapshot,layout}=fixture(),source=orderSource(snapshot,layout);
+ const review=descr=>reviewOrder(source,new Map([['value','5']]),new Map([['value',{widget:'text',descr}]]));
+ for(const text of [' Датчик','Поле ','\u202eabc','\n','Ж'.repeat(49)]){
+  assert.equal(review(text).ids,null);
+  assert.throws(()=>orderPreview(source,review(text)));
+ }
+ assert.ok(review('Ж'.repeat(48)).ids);
+ assert.deepEqual(review('А').ids,['aux','switch','value','graph']);
+ const stale=new Map([['value',{widget:'another',descr:'Ignored',page:'Other'}]]);
+ assert.deepEqual(displayLayout(layout,stale),layout);
+ assert.equal(reviewOrder(source,new Map(),stale).overrides.size,0);
+});
+
+test('order changes preserve scoped local captions without storing raw widget data',t=>{
+ const store=new Map();
+ globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+ t.after(()=>delete globalThis.localStorage);
+ const fields=new Map([['a',{widget:'text',descr:'Мой датчик',page:'Дом',send:'private'}]]);
+ saveDisplayOrder('one',['a','b'],fields);
+ saveDisplayOrder('one',['b','a']);
+ assert.deepEqual(readPresentation('one').ids,['b','a']);
+ assert.equal(readPresentation('one').fields.get('a').page,'Дом');
+ assert.doesNotMatch(store.get('one'),/private|send/);
+ assert.equal(readPresentation('two').fields.size,0);
+ saveDisplayOrder('one',[]);
+ assert.equal(readPresentation('one').fields.size,1);
+ saveDisplayOrder('one',[],new Map());
+ assert.equal(store.has('one'),false);
+ store.set('one','["a","b"]');
+ assert.deepEqual(readPresentation('one').ids,['a','b']);
+ store.set('one',JSON.stringify({ids:['a'],fields:[{id:'a',widget:'text',page:' malformed'}]}));
+ assert.equal(readPresentation('one').fields.size,0);
 });

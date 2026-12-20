@@ -1,4 +1,5 @@
 import {compareItems,itemWeight} from './config.js';
+import {inspectDeviceName} from './settingsName.js';
 
 // A browser preference only. Never reorder a device snapshot or a transaction.
 export function orderKey(mode,root,profile) {
@@ -24,10 +25,61 @@ export function validOrder(ids){
   new Set(ids).size===ids.length;
 }
 
-export function saveDisplayOrder(key,ids){
+export function validCaption(text){
+ return text===''||(!inspectDeviceName(text).issue&&text.trim()===text);
+}
+
+// Legacy order-only preferences are ID arrays. Store edited display fields
+// alongside the IDs in one write. Never spread browser input into a widget.
+export function readPresentation(key){
+ const empty={ids:[],fields:new Map()};
+ if(!key)return empty;
+ try{
+  const data=JSON.parse(localStorage.getItem(key));
+  if(validOrder(data))return {ids:data,fields:new Map()};
+  if(!validOrder(data?.ids)||!Array.isArray(data.fields)||!validOrder(data.fields.map(f=>f.id)))return empty;
+  const fields=new Map();
+  for(const f of data.fields){
+   if(typeof f.widget!=='string')return empty;
+   const patch={widget:f.widget};
+   for(const prop of ['descr','page']){
+    if(!Object.hasOwn(f,prop))continue;
+    if(!validCaption(f[prop]))return empty;
+    patch[prop]=f[prop];
+   }
+   fields.set(f.id,patch);
+  }
+  return {ids:data.ids,fields};
+ }catch{return empty}
+}
+
+export function saveDisplayOrder(key,ids,fields=readPresentation(key).fields){
  if(!key||!validOrder(ids))throw Error('Invalid display order');
- if(ids.length)localStorage.setItem(key,JSON.stringify(ids));
+ if(fields.size){
+  const values=Array.from(fields,([id,{widget,descr,page}])=>({id,widget,descr,page}));
+  localStorage.setItem(key,JSON.stringify({ids,fields:values}));
+ }else if(ids.length)localStorage.setItem(key,JSON.stringify(ids));
  else localStorage.removeItem(key);
+}
+
+export function displayRow(row,fields){
+ const patch=fields.get(row.id);
+ if(!patch||patch.widget!==row.widget)return row;
+ const descr=patch.descr??row.descr;
+ return {...row,descr,label:descr,page:patch.page??row.page};
+}
+
+export function displayLayout(layout,fields){
+ if(!fields.size)return layout;
+ const replacements=new Map();
+ for(const {id,widget,date} of dashboardItems(layout)){
+  const patch=fields.get(id);
+  if(!patch||patch.widget!==widget.name)continue;
+  for(const w of date?[widget,date]:[widget]){
+   replacements.set(w,{...w,descr:patch.descr??w.descr,page:patch.page??w.page});
+  }
+ }
+ return layout.map(w=>replacements.get(w)??w);
 }
 
 export function ordered(rows,ids,getId=row=>row.id){

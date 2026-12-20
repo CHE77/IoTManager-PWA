@@ -287,7 +287,7 @@ async function checkOrderDraft(page) {
     await page.evaluate(selector+'.click()');
   };
   const open=async()=>{
-    await page.click('Черновик порядка');
+    await page.click('Черновик панели');
     await page.until('document.querySelector(".order-draft[open] .entry")','draft opened');
   };
   await open();
@@ -323,6 +323,44 @@ async function checkOrderDraft(page) {
   const [,session,commands]=JSON.parse(await state());
   assert.deepEqual([session,commands],JSON.parse(before).slice(1));
   console.log('LAN order draft passed: invalid values, comparison, cancel, responsive layout and local-only apply');
+}
+
+async function checkCaptionDraft(page){
+  const setField=(name,value)=>page.evaluate(`(()=>{
+    const el=document.querySelector('.captions input[aria-label="'+${JSON.stringify(name)}+' a"]');
+    el.value=${JSON.stringify(value)};
+    el.dispatchEvent(new Event('input'));
+  })()`);
+  const before=await page.evaluate('sent.filter(x=>x!=="/pi")');
+  await page.click('Черновик панели');
+  await page.click('Названия и вкладки');
+  await setField('Название','  Датчик');
+  await page.shows('Проверьте названия и вкладки');
+  assert.ok(await page.evaluate('document.querySelector(".order-draft .primary").disabled'));
+  await setField('Название','Датчик <1>');
+  await setField('Вкладка','Балкон');
+  await page.shows('Изменено · 1 из 3');
+  for(const width of [360,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".order-draft[open],.order-draft .body")].every(el=>el.scrollWidth<=el.clientWidth)'));
+  }
+  await page.click('Предпросмотр панели');
+  await page.until('[...document.querySelectorAll(".order-draft dialog[open] .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>"))','caption in new tab');
+  await page.click('Исходная панель');
+  assert.ok(await page.evaluate('!document.querySelector(".order-draft dialog[open]").innerText.includes("Балкон")'));
+  await page.click('Закрыть');
+  await page.click('Применить в браузере');
+  await page.until('document.querySelector(".local-config li strong")?.innerText==="Датчик <1>"','applied name');
+  assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
+  await page.click('Панель');
+  await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
+  await page.click('Конфигуратор');
+  await page.shows('Вернуть вид ESP');
+  await page.evaluate('window.confirm=()=>true');
+  await page.click('Вернуть вид ESP');
+  await page.until('document.querySelector(".local-config li strong")?.innerText==="B"','restored ESP view');
+  assert.ok(await page.evaluate('!JSON.stringify(localStorage).includes("Балкон")'));
+  console.log('LAN captions passed: validation, comparison, shared names and tabs, value binding, refresh and reset');
 }
 
 async function checkDisplayOrder(browser,url) {
@@ -428,6 +466,7 @@ async function checkDisplayOrder(browser,url) {
   await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="A"','shared LAN order');
   await page.click('Конфигуратор');
   await page.shows('Элементы · 3 из 3');
+  await checkCaptionDraft(page);
   assert.ok(await page.evaluate('connections.length===1&&sent.filter(cmd=>cmd==="/auth").length===2'));
   await page.click('Отключить ESP');
   assert.ok(await page.evaluate('!document.querySelector(".local-config,.dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi","/config","/auth"].includes(c))'));

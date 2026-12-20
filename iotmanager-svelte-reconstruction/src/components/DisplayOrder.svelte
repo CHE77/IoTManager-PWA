@@ -1,19 +1,13 @@
 <script>
  import {tick} from 'svelte';
- import {ordered,validOrder,mergeOrder,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {ordered,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
  export let items,order=[],storageKey='',grouped=false;
  let loaded='',dialog,editing=null,error='',notice='',source='';
  $: ids=items.map(item=>item.id);
  $: if(loaded!==storageKey){
   loaded=storageKey;
-  order=[];
+  order=readPresentation(storageKey).ids;
   error='';
-  if(storageKey){
-   try{
-    const saved=JSON.parse(localStorage.getItem(storageKey));
-    if(validOrder(saved))order=saved;
-   }catch{/* Storage may be unavailable. Report on explicit save. */}
-  }
  }
  $: signature=JSON.stringify([storageKey,items.map(x=>[x.id,x.page])]);
  $: if(editing&&signature!==source)dialog.close();
@@ -60,7 +54,7 @@
 </script>
 {#if order.length||ids.length>1}
  {#if !validOrder(ids)}<p role="status">Для изменения порядка нужны уникальные ID длиной до 128 символов.</p>{/if}
- {#if order.length}<p class="custom">Задан свой порядок. «Сбросить» вернёт порядок устройства.</p>{/if}
+ {#if order.length}<p class="custom">Задан свой порядок. «Сбросить» отменит ручную сортировку.</p>{/if}
  <button type="button" class="arrange" disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">Порядок элементов</button>
 {/if}
 <dialog bind:this={dialog} aria-label="Порядок элементов" on:close={()=>editing=null}>
