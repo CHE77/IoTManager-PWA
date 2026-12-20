@@ -57,7 +57,7 @@
  {#if order.length}<p class="custom">Задан свой порядок. «Сбросить» отменит ручную сортировку.</p>{/if}
  <button type="button" class="arrange" disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">Порядок элементов</button>
 {/if}
-<dialog bind:this={dialog} aria-label="Порядок элементов" on:close={()=>editing=null}>
+<dialog bind:this={dialog} aria-label="Порядок элементов" on:close={event=>{if(!event.currentTarget.open)editing=null}}>
  {#if editing}
   <div class="heading">
    <h2>Порядок элементов</h2>

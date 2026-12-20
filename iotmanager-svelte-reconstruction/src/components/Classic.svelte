@@ -5,11 +5,19 @@
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import LocalDashboard from './LocalDashboard.svelte';
- let localView=false,mqttPanel=null,lanPanel=null;
- $: panel=localView?lanPanel:mqttPanel;
+ let localView=false,mqttMenu=null,lanMenu=null,lanReady=false,lanOpen=false;
+ $: menu=localView?lanMenu:mqttMenu;
+ $: connected=localView?lanReady:ready;
+ function switchView(){
+  lanOpen=false;
+  lanReady=false;
+  localView=!localView;
+  window.scrollTo(0,0);
+ }
  let connectionOpen=false,detailsOpen=false,overview;
  async function toggleConnection(){
-  connectionOpen=!connectionOpen;
+  if(localView)lanOpen=!lanOpen;
+  else connectionOpen=!connectionOpen;
   await tick();
   window.scrollTo(0,0);
  }
@@ -184,21 +192,25 @@
 </script>
 <svelte:document on:visibilitychange={resume}/>
 <header>
- {#if panel}<button type="button" class="menu-toggle" aria-label="Меню вкладок" aria-haspopup="dialog" on:click={()=>panel.openMenu()}><span aria-hidden="true"></span></button>{/if}
- <strong>IoT Manager<span class:compact={ready&&!localView}> · {localView?'Локальная сеть':'MQTT Classic'}</span></strong>
- {#if ready&&!localView}
-  <button class="connection-toggle" type="button" aria-expanded={connectionOpen} aria-controls="connection-settings" on:click={toggleConnection}>Подключение</button>
+ {#if menu}<button type="button" class="menu-toggle" aria-label="Меню вкладок" aria-haspopup="dialog" on:click={()=>menu.open()}><span aria-hidden="true"></span></button>{/if}
+ <strong>IoT Manager<span class:compact={connected}>{' · '}{localView?'Локальная сеть':'MQTT Classic'}</span></strong>
+ {#if connected}
+  <button class="connection-toggle" type="button" aria-expanded={localView?lanOpen:connectionOpen} aria-controls="connection-settings" on:click={toggleConnection}>Подключение</button>
  {/if}
  <span class="lab-label">{version}</span>
- {#if !localView}<span class="connection" role="status" class:online={ready} class:failed={broker==='failed'}>MQTT · {status}</span>{/if}
+ {#if localView}
+  <span class="connection" role="status" class:online={lanReady}>ESP · {lanReady?'Подключено':'Локальная сеть'}</span>
+ {:else}
+  <span class="connection" role="status" class:online={ready} class:failed={broker==='failed'}>MQTT · {status}</span>
+ {/if}
 </header>
 <main>
-{#if localView||!ready}
- <p><button class="local-view" disabled={!!pending} on:click={()=>localView=!localView}>{localView?'Вернуться к MQTT':'Локальная сеть'}</button>
+{#if !connected}
+ <p><button class="local-view" disabled={!!pending} on:click={switchView}>{localView?'Вернуться к MQTT':'Локальная сеть'}</button>
  {#if !localView&&import.meta.env.DEV}<a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a>{/if}</p>
 {/if}
 {#if localView}
- <LocalDashboard bind:dashboard={lanPanel}/>
+ <LocalDashboard bind:menu={lanMenu} bind:connected={lanReady} bind:connectionOpen={lanOpen} onBack={switchView}/>
 {:else}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 <div id="connection-settings" hidden={ready&&!connectionOpen}>
@@ -242,7 +254,7 @@
   <div class="quick">
    <button type="button" aria-expanded={detailsOpen} aria-controls="device-details" on:click={()=>detailsOpen=!detailsOpen}>Сведения</button>
    <button type="button" aria-label="Обновить (HELLO)" disabled={loading||!!pending} on:click={()=>refresh()}><span class="compact">Обновить (</span>HELLO<span class="compact">)</span></button>
-   <button type="button" disabled={!!pending} on:click={()=>localView=true}>Локальная сеть</button>
+   <button type="button" disabled={!!pending} on:click={switchView}>Локальная сеть</button>
   </div>
  </section>
  {#if loading}<p class="sync" role="status">Обновление по HELLO… Команды временно недоступны.</p>
@@ -305,7 +317,7 @@
 </div>
 {#if data.layout.length}
 {#if controlIds.length}<p class="hint">Команды могут включить физическую нагрузку. Проверьте выбранный контроллер.</p>{/if}
-<Dashboard bind:this={mqttPanel} tabMenu storageKey={orderKey('classic',prefix+'/'+currentDevice,activeScope||savedProfile)} layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
+<Dashboard bind:menu={mqttMenu} tabMenu storageKey={orderKey('classic',prefix+'/'+currentDevice,activeScope||savedProfile)} layout={chartView.layout} charts={chartView.charts} values={data.values} readOnly={true} {controlIds} onControl={control}/>{/if}
 {/if}
 </main>
 <style>

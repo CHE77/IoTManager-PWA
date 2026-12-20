@@ -6,8 +6,8 @@
  import {dashboardItems,ordered} from '../lib/displayOrder.js';
  export let storageKey='';
  export let tabMenu=false;
- let order=[],selected='',scope='',menu,grid;
- export function openMenu(){menu?.open()}
+ export let selected='',menu=null;
+ let order=[],scope=storageKey,grid;
  async function choose(page){
   selected=page;
   await tick();

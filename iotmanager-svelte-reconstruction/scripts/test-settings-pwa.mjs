@@ -402,6 +402,29 @@ async function checkOrderDraft(page) {
   console.log('LAN order draft passed: invalid values, comparison, cancel, responsive layout and local-only apply');
 }
 
+async function chooseLocalTab(page,name){
+  await page.evaluate('document.querySelector("header .menu-toggle").click()');
+  await page.until('document.querySelector(".tab-dialog[open]")','local tab menu');
+  await page.evaluate('[...document.querySelectorAll(".tab-dialog[open] nav button")].find(b=>b.textContent.trim()==='+JSON.stringify(name)+').click()');
+  await page.until('!document.querySelector(".tab-dialog[open]")','tab choice');
+}
+
+async function checkLocalFilters(page){
+  const labels=()=>page.evaluate('[...document.querySelectorAll(".local-config li strong")].map(n=>n.innerText)');
+  const filter=value=>page.evaluate('(()=>{const s=document.querySelector(".filters select");s.value='+JSON.stringify(value)+';s.dispatchEvent(new Event("change"))})()');
+  const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(c=>c!=="/pi")])');
+  const before=await state();
+  await filter('widget');
+  assert.deepEqual(await labels(),['B','A']);
+  await filter('hidden');
+  assert.deepEqual(await labels(),['HIDDEN']);
+  await page.evaluate('(()=>{const s=document.querySelector(".local-config input[type=search]");s.value="missing";s.dispatchEvent(new Event("input"))})()');
+  await page.shows('Нет совпадений.');
+  await page.click('Сбросить фильтры');
+  assert.deepEqual(await labels(),['B','A','HIDDEN']);
+  assert.equal(await state(),before);
+}
+
 async function checkCaptionDraft(page){
   const setField=(name,value)=>page.evaluate(`(()=>{
     const el=document.querySelector('.captions input[aria-label="'+${JSON.stringify(name)}+' a"]');
@@ -433,13 +456,27 @@ async function checkCaptionDraft(page){
   await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
   await checkTabMenu(page,'Дом','B');
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
+  await chooseLocalTab(page,'Дом');
   await page.click('Конфигуратор');
-  await page.until('!document.querySelector("header .menu-toggle")','menu hidden in configurator');
+  await page.shows('Вкладка · Дом');
+  await page.shows('Элементы · 2 из 3');
+  const afterRead=await page.evaluate('sent.filter(x=>x!=="/pi")');
+  await chooseLocalTab(page,'Балкон');
+  await page.shows('Элементы · 1 из 3');
+  assert.equal(await page.evaluate('document.querySelector(".local-config li strong").innerText'),'Датчик <1>');
+  await page.click('Панель');
+  await page.until('document.querySelector(".dashboard-grid .widget strong")?.innerText.trim()==="23"','selected tab data');
+  assert.equal(await page.evaluate('document.querySelectorAll(".dashboard-grid .panel").length'),1);
+  assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),afterRead);
+  await page.click('Конфигуратор');
+  await page.shows('Вкладка · Балкон');
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');
   await page.click('Вернуть вид ESP');
   await page.until('document.querySelector(".local-config li strong")?.innerText==="B"','restored ESP view');
+  await page.shows('Элементы · 3 из 3');
   assert.ok(await page.evaluate('!JSON.stringify(localStorage).includes("Балкон")'));
+  assert.ok(await page.evaluate('!document.querySelector(".filters span")'));
   console.log('LAN captions passed: validation, comparison, shared names and tabs, value binding, refresh and reset');
 }
 
@@ -458,7 +495,7 @@ async function checkDisplayOrder(browser,url) {
     window.sent=[];
     window.connections=[];
     window.WebSocket=class {
-      constructor(url){window.connections.push(url);queueMicrotask(()=>{this.readyState=1;this.onopen()})}
+      constructor(url){window.simulateClose=()=>{this.readyState=3;this.onclose({code:1006})};window.connections.push(url);queueMicrotask(()=>{this.readyState=1;this.onopen()})}
       send(message){
         const command=message.split('|')[0];
         window.sent.push(command);
@@ -506,13 +543,35 @@ async function checkDisplayOrder(browser,url) {
   assert.deepEqual(await page.evaluate('connections'),['ws://192.168.1.100:81']);
   assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".dashboard-grid .widget strong")].map(n=>n.innerText.trim())'),['44','23']);
   assert.ok(await page.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  await page.shows('ESP · Подключено');
+  assert.ok(await page.evaluate('document.querySelector("#connection-settings").hidden'));
+  for(const width of [320,360,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:640,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('document.documentElement.scrollWidth<=innerWidth&&document.querySelector(".dashboard-grid .widget").getBoundingClientRect().bottom<=innerHeight'));
+  }
+  await page.click('Подключение');
+  await page.shows('IP контроллера');
+  await page.click('Подключение');
+  assert.ok(await page.evaluate('document.querySelector("#connection-settings").hidden'));
   await changeOrder(page,'a');
   await page.click('Порядок элементов');
+  await page.until('document.querySelector("dialog[open] li")','reopened order editor');
+  // The previous close event can arrive after showModal() on the same dialog.
+  assert.ok(await page.evaluate(`(async()=>{
+    const dialog=document.querySelector('dialog[open]');
+    const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+    dialog.close();
+    document.querySelector('.arrange').click();
+    await closed;
+    await Promise.resolve();
+    return dialog.open&&!!dialog.querySelector('li');
+  })()`),'delayed close must preserve the new edit');
   await page.click('Сбросить');
   await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN reset');
   assert.ok(await page.evaluate('sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
   await page.click('Конфигуратор');
   await page.shows('Пароль ESP');
+  assert.ok(await page.evaluate('!document.querySelector("header .menu-toggle")'));
   assert.ok(await page.evaluate('!document.querySelector(".local-config li")'));
   const signIn=async allow=>{
     await page.evaluate(`(()=>{
@@ -529,9 +588,11 @@ async function checkDisplayOrder(browser,url) {
   assert.ok(await page.evaluate('document.querySelector(".local-config input[type=password]").value===""&&sent.filter(cmd=>cmd==="/config").length===1'));
   await signIn(true);
   await page.shows('Элементы · 3 из 3');
-  for(const width of [360,768,1366]){
+  await checkLocalFilters(page);
+  for(const width of [320,360,768,1366]){
     await page.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
     assert.ok(await page.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.ok(await page.evaluate('document.querySelector(".local-config li strong").getBoundingClientRect().bottom<=innerHeight'));
     assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".local-config li strong")].map(n=>n.innerText)'),['B','A','HIDDEN']);
   }
   await page.evaluate(`(()=>{const s=document.querySelector('.local-config input[type=search]');s.value='hidden';s.dispatchEvent(new Event('input'))})()`);
@@ -548,9 +609,21 @@ async function checkDisplayOrder(browser,url) {
   await page.shows('Элементы · 3 из 3');
   await checkCaptionDraft(page);
   assert.ok(await page.evaluate('connections.length===1&&sent.filter(cmd=>cmd==="/auth").length===2'));
+  await page.click('Подключение');
+  await page.shows('IP контроллера');
   await page.click('Отключить ESP');
+  await page.shows('Открыть панель');
+  assert.ok(await page.evaluate('!document.querySelector("header .menu-toggle,header .connection-toggle")&&!document.querySelector("#connection-settings").hidden'));
   assert.ok(await page.evaluate('!document.querySelector(".local-config,.dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi","/config","/auth"].includes(c))'));
-  console.log('LAN configurator passed: login, rejection, filtering, refresh, shared order and disconnect');
+  await page.click('Открыть панель');
+  await page.shows('ESP · Подключено');
+  await page.evaluate('window.simulateClose()');
+  await page.shows('Соединение с контроллером закрыто.');
+  await page.shows('Открыть панель');
+  assert.ok(await page.evaluate('!document.querySelector(".dashboard-grid,header .connection-toggle,header .menu-toggle")'));
+  await page.click('Вернуться к MQTT');
+  await page.shows('MQTT · Не подключено');
+  console.log('LAN configurator passed: compact UI, login, filters, shared tab and order, reset and link loss');
   await page.command('Page.removeScriptToEvaluateOnNewDocument',{identifier:script.identifier});
   await page.command('Page.navigate',{url:url.replace('mqtt-classic','lab')+'#/'});
   const first='document.querySelector(".dashboard-grid .widget span")?.innerText';

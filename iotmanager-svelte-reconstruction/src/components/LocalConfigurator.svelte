@@ -1,12 +1,26 @@
 <script>
- import {onMount,onDestroy} from 'svelte';
+ import {onMount,onDestroy,tick} from 'svelte';
  import {ordered,orderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
+ import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
- export let onBusy;
+ export let onBusy,selected='',menu=null;
+ let visibility='all',tools;
+ const tab=row=>row.page||'Без вкладки';
+ async function choose(page){
+  selected=page;
+  await tick();
+  tools?.focus({preventScroll:true});
+  tools?.scrollIntoView({block:'start'});
+ }
+ function resetFilters(){
+  selected='';
+  query='';
+  visibility='all';
+ }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
  let fields=new Map();
@@ -21,8 +35,12 @@
   }catch{error='Не удалось сбросить настройки браузера.'}
  }
  $: term=query.trim().toLowerCase();
- $: rows=ordered(shown,order).filter(row=>!term||
-  [row.id,row.label,row.subtype,row.page,row.widget].some(value=>value.toLowerCase().includes(term)));
+ $: pages=[...new Set(shown.map(tab))].sort();
+ $: if(snapshot&&selected&&!pages.includes(selected))selected='';
+ $: rows=ordered(shown,order).filter(row=>
+  (!selected||tab(row)===selected)&&
+  (visibility==='all'||Boolean(row.widget)===(visibility==='widget'))&&
+  (!term||[row.id,row.label,row.subtype,row.page,row.widget].some(value=>value.toLowerCase().includes(term))));
 
  async function load(signIn=false){
   if(busy||!active)return;
@@ -56,7 +74,7 @@
  onDestroy(()=>{active=false;user='';password='';snapshot=null});
 </script>
 
-<Panel title="Конфигуратор">
+<Panel title={snapshot?'':'Конфигуратор'}>
  <div class="local-config">
   {#if error}<p role="alert" class="error">{error}</p>{/if}
   {#if busy}
@@ -71,20 +89,30 @@
    </form>
    {#if user.includes(':')}<p role="alert">Логин не должен содержать двоеточие.</p>{/if}
   {:else if snapshot}
-   <div class="tools">
+   {#if pages.length}<DashboardMenu bind:this={menu} {pages} {selected} onSelect={choose}/>{/if}
+   <div class="tools summary" tabindex="-1" role="group" aria-label="Элементы контроллера" bind:this={tools}>
     <bdi>{snapshot.id}</bdi>
     <span role="status">Элементы · {rows.length} из {snapshot.rows.length}</span>
-    <button on:click={()=>load()}>Обновить конфигурацию</button>
+    <button aria-label="Обновить конфигурацию" on:click={()=>load()}>Обновить<span class="full">{' '}конфигурацию</span></button>
    </div>
-   <p class="hint">«Порядок» показывает вес на ESP. Изменения в браузере не записываются на контроллер.</p>
-   <div class="tools">
+   <div class="tools filters">
     <input type="search" aria-label="Поиск элементов" placeholder="ID, название, модуль, вкладка" bind:value={query}/>
+    <select bind:value={visibility} aria-label="Наличие виджета">
+     <option value="all">Все элементы</option>
+     <option value="widget">С виджетом</option>
+     <option value="hidden">Без виджета</option>
+    </select>
+    {#if selected}<span>Вкладка · <bdi>{selected}</bdi></span>{/if}
+    {#if selected||term||visibility!=='all'}<button on:click={resetFilters}>Сбросить фильтры</button>{/if}
+   </div>
+   <div class="tools">
     {#if snapshot.rows.length}
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
     {#if fields.size}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} bind:order storageKey={orderKey('esp',snapshot.root)}/>
    </div>
+   <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} Черновик и сортировка охватывают все элементы.{/if}</p>
    {#if draftOpen}
     <LocalOrderDraft {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}
@@ -112,7 +140,11 @@
  form,.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
  form{align-items:end}
  label{display:grid;gap:4px;min-width:0}
- input,button{max-width:100%;min-width:0;min-height:44px;height:auto;font-size:16px;white-space:normal}
+ .summary{scroll-margin-top:108px}
+ .summary button{margin-left:auto}
+ .filters{margin:8px 0}
+ .filters span{min-width:0}
+ input,select,button{max-width:100%;min-width:0;min-height:44px;height:auto;font-size:16px;white-space:normal}
  input[type=search]{flex:1 1 270px}
  .primary{background:#116964;color:white}
  .warning{padding:12px;color:#64420a;background:#fff4d9;border-radius:6px}
@@ -127,6 +159,13 @@
   div[data-title]{display:grid;grid-template-columns:6rem 1fr;margin-top:5px}
   div[data-title]::before{content:attr(data-title);color:#52666d}
   div[data-title] small{grid-column:2}
+  .tools{gap:4px 8px}
+  .summary{font-size:14px}
+  .summary .full{display:none}
+  .tools button,.tools :global(.arrange){font-size:13px;flex:auto;min-height:44px;padding-inline:5px;margin-block:0}
+  .summary button{flex:none}
+  .hint{margin:8px 0 4px}
+  .filters select{flex:1 1 130px}
   label,form button{width:100%}
  }
 </style>

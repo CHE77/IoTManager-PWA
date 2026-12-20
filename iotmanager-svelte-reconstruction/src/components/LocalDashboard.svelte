@@ -1,5 +1,5 @@
 <script>
- import {onDestroy} from 'svelte';
+ import {onDestroy,tick} from 'svelte';
  import Panel from './Panel.svelte';
  import Dashboard from './Dashboard.svelte';
  import LocalConfigurator from './LocalConfigurator.svelte';
@@ -8,8 +8,14 @@
  import {layoutRoot,orderKey,readPresentation,displayLayout} from '../lib/displayOrder.js';
  import {chartPacket,mergeChart} from '../lib/charts.js';
 
- export let dashboard=null;
- let configuring=false,reading=false;
+ export let menu=null,connected=false,connectionOpen=false,onBack;
+ let configuring=false,reading=false,selected='',overview;
+ $: connected=layout!==null;
+ function changeSection(next){
+  connectionOpen=false;
+  configuring=next;
+  window.scrollTo(0,0);
+ }
  // Re-read local overrides when returning from the configurator.
  $: key=layout?orderKey('esp',layoutRoot(layout)):'';
  $: shown=layout&&!configuring?displayLayout(layout,readPresentation(key).fields):[];
@@ -19,6 +25,8 @@
   transport=null;
   configuring=false;
   reading=false;
+  connectionOpen=false;
+  selected='';
   previous?.close();
   layout=null;
   values={};
@@ -54,6 +62,11 @@
    // ESP sends a separate params frame for each item, possibly none.
    current.send('/params');
    current.send('/charts');
+   await tick();
+   if(current===transport){
+    overview?.focus({preventScroll:true});
+    window.scrollTo(0,0);
+   }
   }catch{
    if(current!==transport)return;
    disconnect();
@@ -63,6 +76,8 @@
  onDestroy(disconnect);
 </script>
 <svelte:window on:pagehide={disconnect}/>
+{#if error}<p role="alert" class="error">{error}</p>{/if}
+<div id="connection-settings" hidden={connected&&!connectionOpen}>
 <Panel title="Локальная сеть">
  <form on:submit|preventDefault={connect}>
   <label>IP контроллера
@@ -74,24 +89,38 @@
    <button type="submit">Открыть панель</button>
   {/if}
  </form>
- {#if layout}
-  <nav aria-label="Разделы ESP">
-   <button aria-pressed={!configuring} disabled={reading} on:click={()=>configuring=false}>Панель</button>
-   <button aria-pressed={configuring} disabled={reading} on:click={()=>configuring=true}>Конфигуратор</button>
-  </nav>
- {:else}
-  <p class="hint">Прямое подключение к ESP через WebSocket, порт 81. Только просмотр. Порядок можно изменить в этом браузере.</p>
- {/if}
- {#if error}<p role="alert" class="error">{error}</p>
- {:else if transport&&!layout}<p role="status">Загрузка панели…</p>{/if}
+ <p class="hint">Прямое подключение к ESP через WebSocket, порт 81. Изменения вида панели сохраняются в этом браузере. При возврате к MQTT соединение с ESP закрывается.</p>
+ {#if transport&&!layout}<p role="status">Загрузка панели…</p>{/if}
 </Panel>
+</div>
+{#if connected}
+ <section class="overview" aria-label="Панель ESP" tabindex="-1" bind:this={overview}>
+  <div class="identity"><strong>ESP · <bdi>{address.trim()}</bdi></strong><span>Только чтение</span></div>
+  <nav aria-label="Разделы ESP">
+   <button aria-pressed={!configuring} disabled={reading} on:click={()=>changeSection(false)}>Панель</button>
+   <button aria-pressed={configuring} disabled={reading} on:click={()=>changeSection(true)}>Конфигуратор</button>
+   <button aria-label="Вернуться к MQTT" on:click={onBack}>MQTT</button>
+  </nav>
+ </section>
+{/if}
 {#if layout&&configuring}
- <LocalConfigurator {transport} {layout} {address} onBusy={value=>reading=value}/>
+ <LocalConfigurator bind:menu bind:selected {transport} {layout} {address} onBusy={value=>reading=value}/>
 {:else if layout}
- <Dashboard bind:this={dashboard} tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
+ <Dashboard bind:menu bind:selected tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
 {/if}
 <style>
- nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+ .overview{display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px;padding:12px 14px;background:#fff;border:1px solid #dce4e9;border-radius:8px;margin-bottom:12px}
+ .overview:focus{outline:none}
+ .identity{flex:1 1 220px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px}
+ .identity strong{color:#263b47;font-size:16px}
+ nav{display:flex;flex-wrap:wrap;gap:6px}
+ nav button{flex:auto}
+ @media(max-width:639px){
+  .overview{gap:6px;padding:10px}
+  .identity{justify-content:space-between}
+  nav{width:100%}
+  nav button{font-size:13px;padding-inline:5px;margin-block:0}
+ }
  nav button[aria-pressed=true]{color:white;background:#116964;border-color:#116964}
  form,label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
  label{min-width:0}
