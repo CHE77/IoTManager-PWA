@@ -1,6 +1,10 @@
 <script>
  import {onDestroy} from 'svelte';
+ import DisplayOrder from '../src/components/DisplayOrder.svelte';
+ import Widget from '../src/components/Widget.svelte';
+ import {ordered} from '../src/lib/displayOrder.js';
  export let transport;
+ let order=[],preview=false;
  let snapshot=null,busy=false,active=true,error=false,selection=-1;
  onDestroy(()=>{active=false;snapshot=null});
  async function read(){
@@ -29,7 +33,8 @@
   if(hidden.length)groups.push({title:'Без виджета',entries:hidden});
   return groups;
  }
- $: groups=group(snapshot?.rows??[]);
+ $: groups=group(snapshot?.rows??[]).map(g=>({...g,entries:ordered(g.entries,order)}));
+ $: items=groups.flatMap(g=>g.entries.map(row=>({id:row.id,label:row.subtype,page:g.title})));
 </script>
 
 <section class="panel bindings" aria-label="Привязки элементов">
@@ -46,10 +51,23 @@
   <p role="alert">Не удалось проверить все привязки. Проверьте доступ и повторите чтение.</p>
  {:else if snapshot}
   <p role="status">Поколение {snapshot.generation} · Элементов — {snapshot.rows.length} · Виджетов — {snapshot.widgetCount}</p>
+  <div class="tools">
+   <button on:click={()=>preview=!preview}>{preview?'Список привязок':'Предпросмотр панели'}</button>
+   <DisplayOrder {items} bind:order grouped/>
+  </div>
+  {#if preview}<p class="hint">Макет без показаний. Управление отключено.</p>{/if}
   {#each groups as g,i}
    {#if selection===-1||selection===i}
     <h2>{g.title}</h2>
     {#each g.entries as row (row.id)}
+     {#if preview&&row.view}
+      <div class="preview" data-item={row.id}>
+       <Widget w={{topic:row.id,descr:row.id,name:row.view.name,widget:row.view.widget}} disabled/>
+       {#if row.view.date}
+        <Widget w={{topic:row.id+'-date',descr:'Дата графика',widget:'input',type:'date'}} disabled/>
+       {/if}
+      </div>
+     {:else}
      <div class="binding">
       <div><strong>{row.id}</strong><small>{row.subtype}</small></div>
       {#if row.view}
@@ -58,6 +76,7 @@
        </div>
       {/if}
      </div>
+     {/if}
     {/each}
    {/if}
   {:else}
@@ -79,6 +98,8 @@
  select{background:white;color:inherit}
  p{line-height:1.5;font-size:14px;color:#536673}
  h2{font-size:16px;color:#175e59;background:#edf7f5;border-radius:6px;padding:10px;margin:16px 0 0}
+ .preview{padding:12px 8px;border-bottom:1px solid #dde5e8}
+ .preview :global(:disabled){pointer-events:none;min-width:0;max-width:100%}
  .binding{padding:12px 8px;border-bottom:1px solid #dde5e8}
  .binding div{min-width:0}
  .binding div+div{text-align:right}

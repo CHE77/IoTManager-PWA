@@ -9,6 +9,7 @@ import {events} from './test-settings-live.mjs';
 import {startChrome} from './lab-chrome.mjs';
 import {createLabReader} from '../lab/settingsReader.js';
 import {root} from '../lab/settingsRoutes.js';
+import {makeLayout} from '../src/lib/config.js';
 import {CLASSIC_PROFILE_KEY} from '../src/lib/classicProfiles.js';
 
 const [,segment,id] = root.split('/');
@@ -146,6 +147,12 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   assert.ok(await app.evaluate('!document.body.innerText.includes("Другое имя у брокера")'));
   await revoke(primary,feed);
 
+  for (const name of ['first','second']) {
+    await client.publishAsync(root+'/config',JSON.stringify({name,order:name==='first'?1:2,widget:'anydata',topic:root+'/'+name,page:'Дом'}));
+  }
+  await app.shows('second');
+  await changeOrder(app,'second');
+  await app.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="second"','Classic order');
   await app.command('Network.emulateNetworkConditions',{
     offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1
   });
@@ -234,13 +241,101 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await filter(3);
   await summary.shows('aux');
   assert.ok(await summary.evaluate('!document.querySelector(".binding code")'));
+  await filter(0);
+  await changeOrder(summary,'switch1');
+  await summary.until('document.querySelector(".binding strong")?.innerText==="switch1"','binding order');
+  await summary.click('Предпросмотр панели');
+  await summary.shows('Макет без показаний');
+  for (const width of [360,768,1366]) {
+    await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".preview")].map(el=>el.dataset.item)'),
+      ['switch1','t1','trend']);
+    assert.ok(await summary.evaluate('!!document.querySelector(".preview input[type=date]:disabled")&&!!document.querySelector(".preview button:disabled")&&!document.querySelector(".preview :enabled")'));
+  }
   await summary.click('Обновить привязки');
   await summary.shows('switch1');
+  await summary.until('document.querySelector(".preview")?.dataset.item==="switch1"','refresh keeps local order');
+  assert.equal(await summary.evaluate('localStorage.length'),0);
   assert.ok(await summary.evaluate('!document.body.innerText.includes("not-exported")'));
   await revoke(primary,feed);
   await summary.shows('Доступ отозван');
   assert.ok(await summary.evaluate('!document.querySelector(".bindings")'));
   console.log('I7 browser passed: per-tab bindings, hidden item, chart date, refresh and revoke');
+}
+
+async function changeOrder(page,id) {
+  await page.click('Порядок элементов');
+  await page.until('document.querySelector("dialog[open] li")','order dialog');
+  assert.ok(await page.evaluate('document.querySelector("dialog[open]").scrollWidth<=document.querySelector("dialog[open]").clientWidth'));
+  await page.evaluate('document.querySelector('+JSON.stringify('dialog[open] button[aria-label="Выше '+id+'"]')+').click()');
+  await page.click('Применить');
+  await page.until('!document.querySelector("dialog[open]")','order saved');
+}
+
+async function checkDisplayOrder(browser,url) {
+  const page=await browser.page(url);
+  const settings={id:'TEST',mqttPrefix:'/Temp'};
+  const widgets=[{name:'text',widget:'anydata'}];
+  const config=['a','b','hidden'].map(id=>({id,subtype:'Variable',type:'Reading',page:'Дом',descr:id.toUpperCase(),
+    widget:id==='hidden'?'nil':'text'}));
+  const frames={
+    '/txinfo':{txresp:{revision:1}},'/params':{params:{}},'/':{layout:makeLayout(config,widgets,settings)},
+    '/config':{itemsj:[{id:'var',subtype:'Variable',type:'Reading'}],widget:widgets,config,scenar:' ',settin:settings}
+  };
+  // Only the synthetic Web Lab page uses these in-memory frames.
+  function fixture(frames) {
+    window.sent=[];
+    window.WebSocket=class {
+      constructor(){queueMicrotask(()=>{this.readyState=1;this.onopen()})}
+      send(message){
+        const command=message.split('|')[0];
+        window.sent.push(command);
+        for(const [key,value] of Object.entries(frames[command]||{})){
+          const data=new TextEncoder().encode(key+'|0012|'+(key==='scenar'?value:JSON.stringify(value)));
+          queueMicrotask(()=>this.onmessage({data:data.buffer}));
+        }
+      }
+      close(){this.readyState=3}
+    };
+  }
+  await page.command('Page.enable');
+  await page.command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')('+JSON.stringify(frames)+')'});
+  await page.command('Page.navigate',{url:url.replace('mqtt-classic','lab')+'#/'});
+  const first='document.querySelector(".dashboard-grid .widget span")?.innerText';
+  const ids='[...document.querySelectorAll(".config-table input[aria-label=Id]")].map(e=>e.value)';
+  await page.until(first+'==="A"','original dashboard');
+  await changeOrder(page,'b');
+  await page.until(first+'==="B"','dashboard reordering');
+  const previousStart=await page.evaluate('performance.timeOrigin');
+  await page.command('Page.reload');
+  await page.until('performance.timeOrigin!=='+previousStart+'&&window.sent?.includes("/params")&&'+first+'==="B"','saved dashboard');
+  await page.evaluate('location.hash="/config"');
+  await page.shows('Предпросмотр панели');
+  assert.deepEqual(await page.evaluate(ids),['b','a','hidden']);
+  await page.click('Порядок элементов');
+  await page.evaluate('document.querySelector(\'dialog[open] button[aria-label="Выше a"]\').click()');
+  await page.click('Отмена');
+  assert.deepEqual(await page.evaluate(ids),['b','a','hidden']);
+  await page.click('Предпросмотр панели');
+  await page.until('document.querySelector("dialog[open] .binding code")?.innerText==="b"','ordered draft');
+  await page.click('Закрыть');
+  await changeOrder(page,'a');
+  assert.deepEqual(await page.evaluate(ids),['a','b','hidden']);
+  await page.shows('Нет изменений');
+  await page.evaluate('location.hash="/"');
+  await page.until(first+'==="A"','configurator order reflected in dashboard');
+  await changeOrder(page,'b');
+  await page.evaluate('location.hash="/config"');
+  await page.shows('Предпросмотр панели');
+  await page.evaluate(`(()=>{const input=document.querySelector('.item [data-title="Название"] input');
+    input.value='Edited B';input.dispatchEvent(new Event('input'))})()`);
+  await page.click('Порядок элементов');
+  await page.click('Сбросить');
+  assert.deepEqual(await page.evaluate(ids),['a','b','hidden']);
+  assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.item [data-title="Название"] input')].map(e=>e.value)`),['A','Edited B','HIDDEN']);
+  assert.ok(await page.evaluate('sent.every(c=>["/config","/txinfo","/","/charts","/params","/pi"].includes(c))'));
+  console.log('I8 browser passed: shared dashboard and configurator order, reload, preview, edit identity and reset');
 }
 
 export async function checkPwa(project,owner,reader) {
@@ -255,6 +350,7 @@ export async function checkPwa(project,owner,reader) {
     await once(client,'connect');
     await client.subscribeAsync(prefix);
     browser = startChrome(process.argv[7]);
+    await checkDisplayOrder(browser,url);
     await scenario(browser,url,owner,reader,feed,client,ws);
     console.log('H5 passed: owner rename, verified readback, Classic /info, conflict, restart, retained mismatch and offline PWA');
   } finally {

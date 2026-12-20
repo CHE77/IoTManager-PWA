@@ -6,10 +6,14 @@
  import ReferenceRepair from './ReferenceRepair.svelte';
  import Panel from './Panel.svelte';import ElementEditor from './ElementEditor.svelte';import {catalogGroups,createItem,exportConfig,importConfig} from '../lib/config.js';
  import {newDraft,reviewDraft,previewDraft,labFrameLimit} from '../lib/configDraft.js';
+ import DisplayOrder from './DisplayOrder.svelte';
+ import {ordered} from '../lib/displayOrder.js';
  import DraftPreview from './DraftPreview.svelte';
  import DraftReview from './DraftReview.svelte';
  import {TEST_SCENARIO} from '../lib/scenarioTest.js';
  import {isTestTemplate,isTestBase} from '../lib/espConfigWrite.js';
+ export let storageKey='';
+ let order=[];
  export let model;export let physicalTest=false;export let readOnly=false;export let onSave;export let onReload;export let onOrder;export let busy=false;export let dirty=false;export let onDirty=()=>{};
  let counter=0;const rowKey=()=>globalThis.crypto?.randomUUID?.()||'row-'+(++counter);
  let choice='',importError='',rowKeys=[],lastModel,draft,review=null,reading=false;
@@ -102,6 +106,8 @@
  }
  $: groups=catalogGroups(physicalTest?model.items.filter(x=>x.header||isTestTemplate(x)):model.items);
  $: if(model!==lastModel){lastModel=model;reset(model)}
+ $: displayItems=(draft?.config??[]).map((item,i)=>({id:item.id,label:item.descr||item.subtype,page:item.page,index:i}));
+ $: displayRows=ordered(displayItems,order);
  function add(e){
   const template=model.items.find(x=>String(x.num)===e.currentTarget.value);
   if(template?.num&&(!physicalTest||(isTestTemplate(template)&&draft.config.length===3))){
@@ -134,8 +140,11 @@
 <fieldset disabled={busy||reading||!!review} style="border:0;padding:0;margin:0;min-width:0">
 <div class="config-grid">
 <Panel title="Конфигуратор"><div class="toolbar"><select aria-label="Выберите элемент" bind:value={choice} on:change={add} disabled={busy||(physicalTest&&draft.config.length>=4)}><option value="">Выберите элемент</option>{#each groups as group}<optgroup label={group.label}>{#each group.items as item}<option value={String(item.num)}>{item.name}</option>{/each}</optgroup>{/each}</select><select disabled title="Портал пока не подключён"><option>Конфигурации портала</option></select></div>
+<DisplayOrder items={displayItems} {storageKey} bind:order/>
 <div class="table-scroll"><table class="config-table"><thead><tr><th>Тип</th><th>Id</th><th>Виджет</th><th>Вкладка</th><th>Название</th><th></th><th></th><th></th></tr></thead><tbody>
-{#each draft.config as item,i (rowKeys[i])}<ElementEditor {item} widgets={model.widgets} {physicalTest} onChange={x=>edit(i,x)} onRemove={()=>remove(i)} onValid={ok=>validity(rowKeys[i],ok)} removable={!physicalTest||!isTestBase(item.id)} {onOrder}/>{/each}
+{#each displayRows as row (rowKeys[row.index])}
+ {@const i=row.index}
+ <ElementEditor item={draft.config[i]} widgets={model.widgets} {physicalTest} onChange={x=>edit(i,x)} onRemove={()=>remove(i)} onValid={ok=>validity(rowKeys[i],ok)} removable={!physicalTest||!isTestBase(row.id)} {onOrder}/>{/each}
 </tbody></table></div></Panel>
 <Panel title="Сценарии">
  <textarea bind:this={editor} class="scenario" class:bounded={!physicalTest&&!readOnly} aria-label="Сценарии" rows={draft.scenario.split('\n').length+1} bind:value={draft.scenario} readonly={physicalTest&&readOnly} on:input={changed} spellcheck="false"></textarea>
@@ -179,7 +188,7 @@
  </Panel>
 {/if}
 {#if preview&&!physicalTest&&!readOnly}
- <DraftPreview {preview} onClose={()=>preview=null}/>
+ <DraftPreview {preview} {order} onClose={()=>preview=null}/>
 {/if}
 {#if repairs&&!physicalTest&&!readOnly}
  <ReferenceRepair plan={repairs} {busy} onApply={applyRepairs} onClose={()=>repairs=null}/>

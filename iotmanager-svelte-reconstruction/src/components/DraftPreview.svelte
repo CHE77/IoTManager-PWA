@@ -1,6 +1,8 @@
 <script>
  import {onMount} from 'svelte';
  import Widget from './Widget.svelte';
+ import {ordered} from '../lib/displayOrder.js';
+ export let order=[];
  export let preview;
  export let onClose;
  let dialog,original=false,page='';
@@ -45,7 +47,7 @@
      <section class="panel">
       <h2>{p.name}</h2>
       <div class="panel-body">
-       {#each p.rows as row (row.widget.topic)}
+       {#each ordered(p.rows,order) as row (row.widget.topic)}
         <div class="binding">
          <Widget w={row.widget} disabled/>
          <small><code>{row.id}</code> · {row.date?'Дата графика':row.widget.name}</small>
@@ -61,7 +63,7 @@
   {#if panel.hidden.length}
    <details>
     <summary>Элементы без виджета ({panel.hidden.length})</summary>
-    <ul>{#each panel.hidden as id}<li><code>{id}</code></li>{/each}</ul>
+    <ul>{#each ordered(panel.hidden,order,id=>id) as id}<li><code>{id}</code></li>{/each}</ul>
    </details>
   {/if}
  </div>
