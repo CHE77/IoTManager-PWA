@@ -1,6 +1,6 @@
 <script>
  import {tick} from 'svelte';
- import {ordered,validOrder,mergeOrder} from '../lib/displayOrder.js';
+ import {ordered,validOrder,mergeOrder,saveDisplayOrder} from '../lib/displayOrder.js';
  export let items,order=[],storageKey='',grouped=false;
  let loaded='',dialog,editing=null,error='',notice='',source='';
  $: ids=items.map(item=>item.id);
@@ -51,8 +51,7 @@
   const next=reset?[]:mergeOrder(order,editing.map(row=>row.id));
   if(storageKey){
    try{
-    if(reset)localStorage.removeItem(storageKey);
-    else localStorage.setItem(storageKey,JSON.stringify(next));
+    saveDisplayOrder(storageKey,next);
    }catch{error='Не удалось сохранить порядок в браузере.';return}
   }
   order=next;

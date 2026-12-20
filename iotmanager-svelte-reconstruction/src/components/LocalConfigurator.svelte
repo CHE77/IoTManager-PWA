@@ -2,12 +2,13 @@
  import {onMount,onDestroy} from 'svelte';
  import {ordered,orderKey} from '../lib/displayOrder.js';
  import DisplayOrder from './DisplayOrder.svelte';
+ import LocalOrderDraft from './LocalOrderDraft.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
  export let onBusy;
  let snapshot=null,login=false,busy=false,error='',active=true;
- let user='',password='',query='',order=[];
+ let user='',password='',query='',order=[],draftOpen=false;
  $: term=query.trim().toLowerCase();
  $: rows=ordered(snapshot?.rows??[],order).filter(row=>!term||
   [row.id,row.label,row.subtype,row.page,row.widget].some(value=>value.toLowerCase().includes(term)));
@@ -63,11 +64,17 @@
     <span role="status">Элементы · {rows.length} из {snapshot.rows.length}</span>
     <button on:click={()=>load()}>Обновить конфигурацию</button>
    </div>
-   <p class="hint">Только просмотр. «Порядок» показывает вес из конфигурации. Чтобы завершить сеанс, отключите ESP.</p>
+   <p class="hint">«Порядок» показывает вес на ESP. Изменения в браузере не записываются на контроллер.</p>
    <div class="tools">
     <input type="search" aria-label="Поиск элементов" placeholder="ID, название, модуль, вкладка" bind:value={query}/>
+    {#if snapshot.rows.length}
+     <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик порядка</button>
+    {/if}
     <DisplayOrder items={snapshot.rows} bind:order storageKey={orderKey('esp',snapshot.root)}/>
    </div>
+   {#if draftOpen}
+    <LocalOrderDraft {snapshot} {layout} bind:order onClose={()=>draftOpen=false}/>
+   {/if}
    {#if rows.length}
     <div class="head" aria-hidden="true"><span>Элемент</span><span>Модуль</span><span>Вкладка</span><span>Виджет</span><span>Порядок</span></div>
     <ul>

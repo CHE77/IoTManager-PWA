@@ -126,7 +126,7 @@ function draftLayout(source,draft){
 
 // Only the presentation fields needed by an empty, disconnected Widget.
 // Never pass the live topic, status, send payload, options or extension bag.
-function previewPanel(config,layout){
+export function previewPanel(config,layout){
  const ids=new Set(config.filter(item=>item.widget&&item.widget!=='nil').map(item=>item.id));
  const dates=new Map(layout.filter(w=>w.widget==='chart'&&w.type!=='bar').map(w=>[w.topic+'-date',w.topic.split('/').pop()]));
  const pages=new Map();

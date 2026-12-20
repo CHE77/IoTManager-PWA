@@ -16,12 +16,12 @@ export function localRows(frames,layout){
  const root=prefix+'/'+id;
  if(layout.length&&layoutRoot(layout)!==root)throw Error('different controller');
  const byTopic=new Map(layout.map(w=>[w.topic,w]));
- const rows=config.map(item=>{
+ const rows=config.map((item,sourceIndex)=>{
   const view=byTopic.get(root+'/'+item.id);
   const name=text(item.widget);
   const template=widget.find(w=>w?.name===name);
   return {
-   id:item.id,subtype:text(item.subtype),label:text(item.descr),descr:text(item.descr),
+   sourceIndex,id:item.id,subtype:text(item.subtype),label:text(item.descr),descr:text(item.descr),
    page:text(item.page),widget:name==='nil'?'':name,renderer:text(template?.widget),
    order:itemWeight(Object.hasOwn(item,'order')?item.order:view?.w)
   };

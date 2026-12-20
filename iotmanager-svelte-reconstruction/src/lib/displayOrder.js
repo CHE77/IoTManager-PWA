@@ -24,6 +24,12 @@ export function validOrder(ids){
   new Set(ids).size===ids.length;
 }
 
+export function saveDisplayOrder(key,ids){
+ if(!key||!validOrder(ids))throw Error('Invalid display order');
+ if(ids.length)localStorage.setItem(key,JSON.stringify(ids));
+ else localStorage.removeItem(key);
+}
+
 export function ordered(rows,ids,getId=row=>row.id){
  if(!ids.length)return rows;
  const rank=new Map(ids.map((id,i)=>[id,i]));

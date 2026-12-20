@@ -273,6 +273,58 @@ async function changeOrder(page,id) {
   await page.until('!document.querySelector("dialog[open]")','order saved');
 }
 
+async function checkOrderDraft(page) {
+  const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(c=>c!=="/pi")])');
+  const before=await state();
+  const setWeight=value=>page.evaluate(`(()=>{
+    const field=document.querySelector('.order-draft input[aria-label="Порядок a"]');
+    field.value=${JSON.stringify(value)};
+    field.dispatchEvent(new Event('input'));
+  })()`);
+  const clickDraft=async label=>{
+    const selector='[...document.querySelectorAll(".order-draft[open] button")].find(b=>!b.disabled&&b.innerText.trim()==='+JSON.stringify(label)+')';
+    await page.until(selector,label);
+    await page.evaluate(selector+'.click()');
+  };
+  const open=async()=>{
+    await page.click('Черновик порядка');
+    await page.until('document.querySelector(".order-draft[open] .entry")','draft opened');
+  };
+  await open();
+  await setWeight('');
+  await page.shows('Исправьте значения порядка');
+  assert.ok(await page.evaluate('[...document.querySelectorAll(".order-draft .buttons button")].every(b=>b.disabled)'));
+  await setWeight('-1,5');
+  await page.shows('Изменено · 1 из 3');
+  await page.evaluate('document.querySelector(".order-draft input[type=checkbox]").click()');
+  assert.equal(await page.evaluate('document.querySelectorAll(".order-draft .entry").length'),1);
+  await clickDraft('Сбросить черновик');
+  assert.equal(await page.evaluate('document.querySelector(\'.order-draft input[aria-label="Порядок a"]\').value'),'9');
+  await setWeight('0');
+  for(const width of [360,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".order-draft[open],.order-draft .body")].every(el=>el.scrollWidth<=el.clientWidth)'));
+  }
+  await clickDraft('Предпросмотр панели');
+  const first='document.querySelector(".order-draft dialog[open] .binding code")?.innerText';
+  await page.until(first+'==="a"','edited preview');
+  await clickDraft('Исходная панель');
+  await page.until(first+'==="b"','original preview');
+  await clickDraft('Закрыть');
+  await clickDraft('Отмена');
+  await page.until('!document.querySelector(".order-draft")','draft cancellation');
+  assert.equal(await state(),before);
+  await open();
+  await setWeight('-7');
+  await clickDraft('Применить в браузере');
+  await page.until('!document.querySelector(".order-draft")','draft applied');
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".local-config li strong")].map(n=>n.innerText)'),['A','B','HIDDEN']);
+  assert.deepEqual(await page.evaluate('JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith("iotm.order.v1."))))'),['a','b','hidden']);
+  const [,session,commands]=JSON.parse(await state());
+  assert.deepEqual([session,commands],JSON.parse(before).slice(1));
+  console.log('LAN order draft passed: invalid values, comparison, cancel, responsive layout and local-only apply');
+}
+
 async function checkDisplayOrder(browser,url) {
   const page=await browser.page(url);
   const settings={id:'TEST',mqttPrefix:'/Temp'};
@@ -368,7 +420,7 @@ async function checkDisplayOrder(browser,url) {
   await page.shows('Элементы · 1 из 3');
   await page.shows('Без виджета');
   await page.evaluate(`(()=>{const s=document.querySelector('.local-config input[type=search]');s.value='';s.dispatchEvent(new Event('input'))})()`);
-  await changeOrder(page,'a');
+  await checkOrderDraft(page);
   await page.click('Обновить конфигурацию');
   await page.shows('Элементы · 3 из 3');
   assert.ok(await page.evaluate('!/(omit-this|local-fixture)/.test(document.body.innerText+JSON.stringify(localStorage)+JSON.stringify(sessionStorage))'));
