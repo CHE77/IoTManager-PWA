@@ -2,15 +2,19 @@
  import {onDestroy} from 'svelte';
  import Panel from './Panel.svelte';
  import Dashboard from './Dashboard.svelte';
- import {LabTransport} from '../lib/transport.js';
+ import LocalConfigurator from './LocalConfigurator.svelte';
+ import {LocalTransport} from '../lib/localConfig.js';
  import {localDashboardUrl} from '../lib/target.js';
  import {layoutRoot,orderKey} from '../lib/displayOrder.js';
  import {chartPacket,mergeChart} from '../lib/charts.js';
 
+ let configuring=false,reading=false;
  let address='',transport=null,layout=null,values={},charts={},error='';
  function disconnect(){
   const previous=transport;
   transport=null;
+  configuring=false;
+  reading=false;
   previous?.close();
   layout=null;
   values={};
@@ -21,7 +25,7 @@
   error='';
   const url=localDashboardUrl(address);
   if(!url){error='Введите локальный IPv4-адрес контроллера.';return}
-  const current=new LabTransport(url,WebSocket,true);
+  const current=new LocalTransport(url);
   transport=current;
   current.subscribe(msg=>{
    if(current!==transport)return;
@@ -66,14 +70,25 @@
    <button type="submit">Открыть панель</button>
   {/if}
  </form>
- <p class="hint">Прямое подключение к ESP через WebSocket, порт 81. Только просмотр. Порядок можно изменить в этом браузере.</p>
+ {#if layout}
+  <nav aria-label="Разделы ESP">
+   <button aria-pressed={!configuring} disabled={reading} on:click={()=>configuring=false}>Панель</button>
+   <button aria-pressed={configuring} disabled={reading} on:click={()=>configuring=true}>Конфигуратор</button>
+  </nav>
+ {:else}
+  <p class="hint">Прямое подключение к ESP через WebSocket, порт 81. Только просмотр. Порядок можно изменить в этом браузере.</p>
+ {/if}
  {#if error}<p role="alert" class="error">{error}</p>
  {:else if transport&&!layout}<p role="status">Загрузка панели…</p>{/if}
 </Panel>
-{#if layout}
+{#if layout&&configuring}
+ <LocalConfigurator {transport} {layout} {address} onBusy={value=>reading=value}/>
+{:else if layout}
  <Dashboard {layout} {values} {charts} readOnly storageKey={orderKey('esp',layoutRoot(layout))}/>
 {/if}
 <style>
+ nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+ nav button[aria-pressed=true]{color:white;background:#116964;border-color:#116964}
  form,label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
  label{min-width:0}
  button,input{min-height:44px;font-size:16px;max-width:100%;min-width:0}

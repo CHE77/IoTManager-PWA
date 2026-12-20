@@ -292,6 +292,15 @@ async function checkDisplayOrder(browser,url) {
       send(message){
         const command=message.split('|')[0];
         window.sent.push(command);
+        if(frames.requireLogin&&command==='/auth'){
+          this.authorized=Boolean(window.allowLogin);
+          queueMicrotask(()=>this.onmessage({data:this.authorized?'/authok|':'/authfail|'}));
+          return;
+        }
+        if(frames.requireLogin&&command==='/config'&&!this.authorized){
+          queueMicrotask(()=>this.onmessage({data:'/authreq|'}));
+          return;
+        }
         if(command==='/params'){
           for(const value of [{a:23},{b:44}]){
             const data=new TextEncoder().encode('params|0012|'+JSON.stringify(value));
@@ -309,7 +318,11 @@ async function checkDisplayOrder(browser,url) {
   }
   await page.command('Page.enable');
   await page.command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')('+JSON.stringify(frames)+')'});
-  const lan={...frames,'/':{layout:[
+  const lan={...frames,requireLogin:true,'/config':{
+    ...frames['/config'],settin:{...settings,privateField:'omit-this-setting'},
+    config:config.map(item=>({...item,order:item.id==='b'?1:9,other:'omit-this-modifier'})),
+    scenar:'omit-this-scenario'
+  },'/':{layout:[
     {...frames['/'].layout[0],w:9,order:1},
     {...frames['/'].layout[1],w:1,order:0}
   ]}};
@@ -327,8 +340,46 @@ async function checkDisplayOrder(browser,url) {
   await page.click('Порядок элементов');
   await page.click('Сбросить');
   await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN reset');
+  assert.ok(await page.evaluate('sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
+  await page.click('Конфигуратор');
+  await page.shows('Пароль ESP');
+  assert.ok(await page.evaluate('!document.querySelector(".local-config li")'));
+  const signIn=async allow=>{
+    await page.evaluate(`(()=>{
+      window.allowLogin=${allow};
+      for(const field of document.querySelectorAll('.local-config form input')){
+        field.value='local-fixture';
+        field.dispatchEvent(new Event('input'));
+      }
+    })()`);
+    await page.click('Войти на ESP');
+  };
+  await signIn(false);
+  await page.shows('Вход не выполнен');
+  assert.ok(await page.evaluate('document.querySelector(".local-config input[type=password]").value===""&&sent.filter(cmd=>cmd==="/config").length===1'));
+  await signIn(true);
+  await page.shows('Элементы · 3 из 3');
+  for(const width of [360,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".local-config li strong")].map(n=>n.innerText)'),['B','A','HIDDEN']);
+  }
+  await page.evaluate(`(()=>{const s=document.querySelector('.local-config input[type=search]');s.value='hidden';s.dispatchEvent(new Event('input'))})()`);
+  await page.shows('Элементы · 1 из 3');
+  await page.shows('Без виджета');
+  await page.evaluate(`(()=>{const s=document.querySelector('.local-config input[type=search]');s.value='';s.dispatchEvent(new Event('input'))})()`);
+  await changeOrder(page,'a');
+  await page.click('Обновить конфигурацию');
+  await page.shows('Элементы · 3 из 3');
+  assert.ok(await page.evaluate('!/(omit-this|local-fixture)/.test(document.body.innerText+JSON.stringify(localStorage)+JSON.stringify(sessionStorage))'));
+  await page.click('Панель');
+  await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="A"','shared LAN order');
+  await page.click('Конфигуратор');
+  await page.shows('Элементы · 3 из 3');
+  assert.ok(await page.evaluate('connections.length===1&&sent.filter(cmd=>cmd==="/auth").length===2'));
   await page.click('Отключить ESP');
-  assert.ok(await page.evaluate('!document.querySelector(".dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
+  assert.ok(await page.evaluate('!document.querySelector(".local-config,.dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi","/config","/auth"].includes(c))'));
+  console.log('LAN configurator passed: login, rejection, filtering, refresh, shared order and disconnect');
   await page.command('Page.removeScriptToEvaluateOnNewDocument',{identifier:script.identifier});
   await page.command('Page.navigate',{url:url.replace('mqtt-classic','lab')+'#/'});
   const first='document.querySelector(".dashboard-grid .widget span")?.innerText';

@@ -149,10 +149,10 @@
  onDestroy(disconnect);
 </script>
 <svelte:document on:visibilitychange={resume}/>
-<header><strong>IoT Manager · {localView?'Локальная сеть':'MQTT Classic'}</strong><span class="lab-label">{version}</span><span class="connection" class:online={broker==='online'}>Брокер: {broker}</span></header>
+<header><strong>IoT Manager · {localView?'Локальная сеть':'MQTT Classic'}</strong><span class="lab-label">{version}</span>{#if !localView}<span class="connection" class:online={broker==='online'}>Брокер: {broker}</span>{/if}</header>
 <main>
 <p><button class="local-view" disabled={!!pending} on:click={()=>localView=!localView}>{localView?'Вернуться к MQTT':'Локальная сеть'}</button>
- <a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a></p>
+ {#if !localView&&import.meta.env.DEV}<a href="/?mode=esp-proxy#/login">Локальный ESP · конфигуратор</a>{/if}</p>
 {#if localView}
  <LocalDashboard/>
 {:else}
