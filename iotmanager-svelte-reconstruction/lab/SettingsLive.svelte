@@ -3,6 +3,7 @@
  import {root} from './settingsRoutes.js';
  import {createLabReader} from './settingsReader.js';
  import SettingsSafe from '../src/components/SettingsSafe.svelte';
+ import ConfigManifest from './ConfigManifest.svelte';
  import NameDraft from './NameDraft.svelte';
  import OwnerName from './OwnerName.svelte';
 
@@ -25,6 +26,7 @@
  let error = false;
  let pendingId = '';
  let changed = false;
+ let indexOnly = false;
  $: timed = ['pending','approving','active'].includes(stage);
 
  async function request(action, id) {
@@ -48,7 +50,8 @@
   stage = next.stage;
   deadline = performance.now() + next.remaining;
   seconds = Math.ceil(next.remaining/1000);
-  scope = Object.freeze({epoch});
+  indexOnly = next.indexOnly === true;
+  scope = Object.freeze({epoch,indexOnly});
   if (!owner && stage === 'active' && next.remaining > 0) transport = createLabReader(scope,deadline);
  }
  onMount(() => {
@@ -65,7 +68,7 @@
 <svelte:head><title>{owner ? 'Владелец' : 'Чтение настроек'} · IoT Manager</title></svelte:head>
 <header><strong>IoT Manager</strong><span>Локальный стенд MQTT</span></header>
 <main>
- <h1>{owner ? 'Разрешение владельца' : 'Чтение настроек'}</h1>
+ <h1>{owner ? 'Разрешение владельца' : indexOnly ? 'Сводка конфигурации' : 'Чтение настроек'}</h1>
  <p>Тестовый ESP8266 · пользователь <bdi>reader_1</bdi></p>
  <section class="panel session" aria-label="Состояние сессии">
   <div class="row">
@@ -76,16 +79,24 @@
    <progress max="60" value={seconds} aria-label="Осталось секунд"></progress>
   {/if}
   {#if owner}
-   <p>Клиент сможет прочитать только имя и часовой пояс. На решение и чтение даётся 60 секунд. Закрытие последней вкладки владельца завершает сессию.</p>
+   {#if indexOnly}
+    <p>Клиент увидит номер поколения и размеры пяти документов. Содержимое документов и настройки останутся на контроллере.</p>
+   {:else if timed}
+    <p>Клиент сможет прочитать только имя и часовой пояс.</p>
+   {:else}
+    <p>Выберите доступ к имени и часовому поясу или отдельную сессию для просмотра размеров документов.</p>
+   {/if}
+   <p>На решение и чтение даётся 60 секунд. Закрытие последней вкладки владельца завершает сессию.</p>
    <div class="actions">
     {#if stage === 'pending'}
-     <button disabled={busy || !seconds} on:click={() => decide('approve')}>Разрешить чтение</button>
+     <button disabled={busy || !seconds} on:click={() => decide(indexOnly?'approve-index':'approve')}>{indexOnly?'Разрешить сводку':'Разрешить чтение'}</button>
      <button class="secondary" disabled={busy || !seconds} on:click={() => decide('deny')}>Отклонить</button>
     {:else if stage === 'active' || stage === 'approving'}
      <button class="stop" disabled={busy} on:click={() => decide('revoke')}>Отозвать доступ</button>
     {:else if !['offline','starting','closing'].includes(stage)}
      {#if epoch < 192}
       <button disabled={busy} on:click={() => decide('start')}>{epoch ? 'Новая сессия' : 'Начать сессию'}</button>
+      <button class="secondary" disabled={busy} on:click={() => decide('start-index')}>Сводка конфигурации</button>
      {:else}
       <p>Достигнут лимит сессий. Перезапустите стенд.</p>
      {/if}
@@ -100,10 +111,14 @@
  </section>
  {#if owner}
   <a href={readerUrl} target="_blank" rel="noopener noreferrer">Открыть страницу чтения ↗</a>
-  {#if stage === 'active' && seconds}
+  {#if stage === 'active' && seconds && !indexOnly}
    {#key epoch}<OwnerName {epoch} bind:pendingId/>{/key}
   {:else if pendingId}
    <p role="status">Результат сохранения неизвестен. Проверьте его в следующей сессии в этой вкладке.</p>
+  {/if}
+ {:else if indexOnly}
+  {#if transport && seconds}
+   {#key transport}<ConfigManifest {transport}/>{/key}
   {/if}
  {:else}
   {#if changed}<p role="status">Владелец изменил название. Предыдущие данные сброшены.</p>{/if}

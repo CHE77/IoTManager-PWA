@@ -1,8 +1,9 @@
 // G11 loopback only. No record keys or settings parser. The connection
 // comes from the dedicated mTLS lab reader. Never accept a route from HTTP.
-import {requestTopic, replyTopic} from '../lab/settingsRoutes.js';
+import {labRoutes} from '../lab/settingsRoutes.js';
 
-export function createRelay(client, current, disconnected) {
+export function createRelay(client, current, disconnected, indexOnly=false) {
+  const {requestTopic,replyTopic,limit} = labRoutes(indexOnly);
   let closed = false;
   let subscribed = false;
   let sequence = 0;
@@ -37,7 +38,7 @@ export function createRelay(client, current, disconnected) {
   function receive(topic,bytes,packet) {
     if (!pending || !active() || topic !== replyTopic || packet?.retain !== false ||
         packet.dup !== false || packet.qos !== 0 || !Buffer.isBuffer(bytes) ||
-        bytes.length < 59 || bytes.length > 281 || bytes.readUInt32BE() !== sequence) return;
+        bytes.length < 59 || bytes.length > limit || bytes.readUInt32BE() !== sequence) return;
     finish(bytes);
   }
   // A reservation is consumed once. Lost requests leave gaps, including

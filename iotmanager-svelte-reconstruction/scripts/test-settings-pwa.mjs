@@ -163,6 +163,30 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   assert.deepEqual(devices[0],profile.devices[0]);
   assert.ok(devices[1].lastName.at>0);
   assert.deepEqual(devices[1],{id,name:alias,lastName:{value:changed,at:devices[1].lastName.at}});
+
+  const summary = await browser.page(reader+'/');
+  await primary.click('Сводка конфигурации');
+  await feed.expect('starting');
+  assert.equal((await feed.expect('pending')).indexOnly,true);
+  await primary.click('Разрешить сводку');
+  await feed.expect('approving');
+  assert.equal((await feed.expect('active')).indexOnly,true);
+  assert.ok(await primary.evaluate('!document.querySelector("#draft-name")'));
+  await summary.click('Получить сводку');
+  await summary.shows('Поколение 1');
+  for (const width of [360,768,1366]) {
+    await summary.command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await summary.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    assert.deepEqual(await summary.evaluate('[...document.querySelectorAll(".manifest dd")].map(e=>parseInt(e.innerText))'),
+      [35,36,50,191,23,335]);
+    assert.ok(await summary.evaluate('!document.querySelector(".settings-safe")'));
+  }
+  await summary.click('Обновить сводку');
+  await summary.shows('Поколение 1');
+  await revoke(primary,feed);
+  await summary.shows('Доступ отозван');
+  assert.ok(await summary.evaluate('!document.querySelector(".manifest")'));
+  console.log('I5 browser passed: owner scope, five sizes, refresh, mobile and revoke');
 }
 
 export async function checkPwa(project,owner,reader) {

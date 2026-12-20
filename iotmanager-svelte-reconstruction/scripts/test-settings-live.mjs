@@ -88,6 +88,7 @@ export async function check(owner,reader) {
     await both('denied');
     await post(reader,'read',1,409);
     await start(2);
+    await post(owner,'approve-index',2,409);
     await post(owner,'approve',1,409);
     await approve(2);
     await post(owner,'read',2,403);
@@ -146,12 +147,33 @@ export async function check(owner,reader) {
     await both('expired');
     assert.ok(performance.now() - started >= 55000);
     await post(reader,'read',3,409);
-    await start(4);
-    await approve(4);
+    await post(reader,'start-index',3,403);
+    await post(owner,'start-index',3,204);
+    await both('starting');
+    assert.equal((await both('pending')).indexOnly,true);
+    await post(owner,'approve',4,409);
+    await post(reader,'approve-index',4,403);
+    await post(reader,'reserve',4,409);
+    await post(owner,'approve-index',4,204);
+    await both('approving');
+    const grant = await both('active');
+    assert.ok(grant.indexOnly);
+    for (const action of ['rename','receipt','snapshot']) await post(owner,action,4,409);
+    const index = createLabReader(Object.freeze({epoch:4,indexOnly:true}),performance.now()+grant.remaining,send);
+    assert.ok(await index.ready);
+    const manifest = await index.read();
+    assert.deepEqual([manifest.generation,manifest.items,manifest.widgets,manifest.config,manifest.layout,manifest.scenario],
+      [1,35,36,50,191,23]);
+    assert.equal(records.at(-1)[4],58+manifest.length);
+    assert.ok(manifest.length<=128);
+    assert.deepEqual(await index.read(),manifest);
     control.close();
     await display.expect('closing');
     await display.expect('closed');
     await post(reader,'read',4,409);
+    assert.equal(await index.read(),null);
+    index.close();
+    console.log('I5 passed: separate owner consent, metadata-only read, bounded repeat and closure');
     console.log('G11 passed: consent, denial, revoke, expiry, disconnect and H2/H3 local rename, conflict, deduplication and readback after restart');
   } finally {
     control.close();

@@ -25,7 +25,8 @@ let stage = 'idle';
 let active = null;
 
 function state() {
-  return {epoch, stage, remaining: Math.max(0, Math.floor((active?.deadline || 0) - performance.now()))};
+  return {epoch, stage, indexOnly:active?.indexOnly === true,
+    remaining: Math.max(0, Math.floor((active?.deadline || 0) - performance.now()))};
 }
 function announce(next) {
   stage = next;
@@ -50,7 +51,7 @@ async function enable(run) {
   const {client} = await connect('reader');
   try {
     if (active !== run || stage !== 'approving') return client.end(true);
-    run.relay = createRelay(client, () => readable(run), () => finish(run,'closed'));
+    run.relay = createRelay(client, () => readable(run), () => finish(run,'closed'),run.indexOnly);
     if (!await run.relay.ready && stage !== 'closing') throw Error('No subscription');
     if (active === run && stage === 'approving') announce('active');
   } catch {
@@ -76,8 +77,8 @@ function deviceEvent(run, line) {
     finish(run,'failed');
   }
 }
-async function start() {
-  const run = {epoch: ++epoch, socket: tls.connect({host,port:tcp,...credentials('device')})};
+async function start(indexOnly) {
+  const run = {epoch: ++epoch, indexOnly, socket: tls.connect({host,port:tcp,...credentials('device')})};
   active = run;
   announce('starting');
   timeout(run,8000);
@@ -87,7 +88,7 @@ async function start() {
     await once(run.socket,'secureConnect');
     if (active !== run) return;
     if (!run.socket.authorized) return fail();
-    const child = spawn('./device',[String(epoch),'--live'],{stdio:['pipe','pipe','pipe','pipe','pipe']});
+    const child = spawn('./device',[String(epoch),indexOnly?'--index':'--live'],{stdio:['pipe','pipe','pipe','pipe','pipe']});
     run.device = child;
     child.on('error',fail);
     child.on('close',code => finish(run,code === 0 && run.outcome || 'failed'));
@@ -114,15 +115,15 @@ function closeOwner() {
 }
 
 function decide(action) {
-  if (action === 'start' && !active && epoch < 192) {
-    void start();
+  if ((action === 'start' || action === 'start-index') && !active && epoch < 192) {
+    void start(action === 'start-index');
     return true;
   }
   const run = active;
   if (!run || performance.now() >= run.deadline) return false;
-  if (stage === 'pending' && action === 'approve') {
+  if (stage === 'pending' && action === (run.indexOnly ? 'approve-index' : 'approve')) {
     announce('approving');
-    run.device.stdio[3].write('A');
+    run.device.stdio[3].write(run.indexOnly ? 'I' : 'A');
   } else if ((stage === 'pending' && action === 'deny') ||
              (['active','approving'].includes(stage) && action === 'revoke')) {
     announce('closing'); // invalidate browser reads before awaiting device acknowledgement
@@ -207,12 +208,12 @@ async function listen(role, readerUrl = '') {
     }
     if (req.method !== 'POST' || req.headers.origin !== origin ||
         req.headers['x-lab'] !== 'settings' || req.headers['transfer-encoding']) return send(403);
-    const match = /^\/(start|approve|deny|revoke|reserve|read|snapshot|rename|receipt)\/(\d+)$/.exec(req.url);
+    const match = /^\/(start|start-index|approve|approve-index|deny|revoke|reserve|read|snapshot|rename|receipt)\/(\d+)$/.exec(req.url);
     if (!match || (role === 'reader') !== ['reserve','read'].includes(match[1])) return send(403);
     if (match[2] !== String(epoch) || !pages.owner.size) return send(409);
     const action = match[1];
     if (['snapshot','rename','receipt'].includes(action)) {
-      if (role !== 'owner' || !readable(active)) return send(409);
+      if (role !== 'owner' || !readable(active) || active.indexOnly) return send(409);
       const reply = await localName(req,active,action).catch(() => null);
       return reply ? send(200,JSON.stringify(reply),'application/json') : send(409);
     }

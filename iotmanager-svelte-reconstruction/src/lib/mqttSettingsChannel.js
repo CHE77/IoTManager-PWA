@@ -1,4 +1,4 @@
-import {createSettingsSafeReader} from './mqttSettingsSafe.js';
+import {createSettingsSafeReader,createConfigIndexReader} from './mqttSettingsSafe.js';
 
 // G5 record adapter for an independently authenticated, short-lived session.
 // Each direction has one dedicated, non-extractable AES-GCM key per session.
@@ -34,7 +34,8 @@ export function createSettingsChannel(currentSession) {
       !usable(peer.receiveKey, 'decrypt') || !(peer.context instanceof Uint8Array) ||
       peer.context.length !== 8) return null;
   const context = new Uint8Array(peer.context);
-  const identity = Object.freeze({root: peer.root, principal: peer.principal});
+  const identity = Object.freeze({root: peer.root, principal: peer.principal, document:peer.document});
+  const index = identity.document === 'configIndex';
   let pending = null;
   let reader = null;
   function close() {
@@ -53,7 +54,8 @@ export function createSettingsChannel(currentSession) {
     }
     return peer !== null;
   }
-  reader = createSettingsSafeReader(() => active() ? identity : null);
+  const createReader = index ? createConfigIndexReader : createSettingsSafeReader;
+  reader = createReader(() => active() ? identity : null);
   if (!reader || !peer) return null;
   used.add(peer.sendKey);
   used.add(peer.receiveKey);
@@ -92,7 +94,7 @@ export function createSettingsChannel(currentSession) {
         frame.dup !== false || frame.qos !== 0) return null;
     const input = frame.bytes;
     if (!(input instanceof Uint8Array) || input.length <= 38 + overhead ||
-        input.length > 261 + overhead) return null;
+        input.length > (index ? 166 : 261) + overhead) return null;
     const bytes = new Uint8Array(input);
     const ticket = pending;
     if (new DataView(bytes.buffer).getUint32(0, false) !== ticket.sequence) return null;

@@ -1,10 +1,11 @@
 import {createSettingsChannel} from '../src/lib/mqttSettingsChannel.js';
 import {identity} from './settingsFixture.js';
-import {root, requestTopic, replyTopic} from './settingsRoutes.js';
+import {root, labRoutes} from './settingsRoutes.js';
 
 // Test-only bridge. Only the browser handles the G4 document. The local
 // relay assigns a fresh counter and carries bounded G5 binary records.
 export function createLabReader(scope, expiresAt, send = fetch) {
+  const {requestTopic,replyTopic,limit} = labRoutes(scope.indexOnly === true);
   const controller = new AbortController();
   let session = null;
   let channel = null;
@@ -18,7 +19,7 @@ export function createLabReader(scope, expiresAt, send = fetch) {
     channel = session = null;
     end();
   }
-  const ready = identity(scope.epoch).then(peer => {
+  const ready = identity(scope.epoch,scope.indexOnly === true ? 'configIndex' : 'settingsSafe').then(peer => {
     if (!active()) return false;
     session = peer;
     channel = createSettingsChannel(() => active() ? session : null);
@@ -35,7 +36,7 @@ export function createLabReader(scope, expiresAt, send = fetch) {
     const size = Number(response.headers.get('content-length'));
     if (!active() || response.status !== 200 ||
         response.headers.get('content-type') !== 'application/octet-stream' ||
-        !Number.isInteger(size) || (body ? size < 59 || size > 281 : size !== 4)) return null;
+        !Number.isInteger(size) || (body ? size < 59 || size > limit : size !== 4)) return null;
     const bytes = new Uint8Array(await response.arrayBuffer());
     return active() && bytes.length === size ? bytes : null;
   }
