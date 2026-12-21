@@ -50,6 +50,10 @@ test('open device works without credentials or empty scenario frame, no private 
  transport.subscribe(msg=>messages.push(msg));
  const result=transport.readElements(layout);
  await next();
+ // An ordinary elements read ignores even a malformed, unused scenario.
+ const malformed=new Uint8Array(packet('scenar','x'));
+ malformed[12]=255;
+ socket.receive(malformed.buffer);
  socket.snapshot();
  assert.equal((await result).rows.length,3);
  socket.receive(packet('scenar','private'));
@@ -120,4 +124,76 @@ test('incomplete replies time out and cannot contribute frames to a later read',
  socket.snapshot();
  await assert.rejects(transport.readElements(layout));
  assert.deepEqual(socket.commands,['/config']);
+});
+
+function respond(socket,scenarios,config=frames.config){
+ socket.receive(packet('itemsj',frames.itemsj));
+ socket.receive(packet('widget',frames.widget));
+ socket.receive(packet('config',config));
+ for(const text of scenarios)socket.receive(packet('scenar',text));
+ socket.receive(packet('settin',frames.settin));
+}
+
+test('explicit LAN scenario read uses a fresh snapshot, preserves bytes and stays private',async t=>{
+ const {transport,socket}=await fixture(t);
+ const messages=[];
+ transport.subscribe(msg=>messages.push(msg));
+ const snapshot=localRows(frames,layout);
+ socket.receive(packet('scenar','old'));
+ const result=transport.readScenario(layout,snapshot);
+ await assert.rejects(transport.readScenario(layout,snapshot));
+ await next();
+ const original='\uFEFF# 🌡️\r\nif a then b=1\r\n';
+ respond(socket,[original]);
+ const file=await result;
+ assert.deepEqual(new Uint8Array(await file.arrayBuffer()),new TextEncoder().encode(original));
+ assert.equal(transport.configRead,null);
+ assert.equal(transport.pending,null);
+ assert.deepEqual(messages,[]);
+ assert.deepEqual(socket.commands,['/config']);
+ assert.deepEqual(snapshot,localRows(frames,layout));
+});
+
+test('missing, empty, oversized, duplicate, out-of-order or changed scenarios never replace the source',async t=>{
+ const {transport,socket}=await fixture(t);
+ const snapshot=localRows(frames,layout);
+ for(const [texts,error] of [[[],/пуст/],[[''],/пуст/],[['a','b'],/формат/],[['я'.repeat(262145)],/512/]]){
+  const result=transport.readScenario(layout,snapshot);
+  await next();
+  respond(socket,texts);
+  await assert.rejects(result,error);
+ }
+ const early=transport.readScenario(layout,snapshot);
+ await next();
+ socket.receive(packet('scenar','private'));
+ socket.snapshot();
+ await assert.rejects(early,/порядок/);
+ const changed=transport.readScenario(layout,snapshot);
+ await next();
+ respond(socket,['private'],frames.config.slice(1));
+ await assert.rejects(changed,/изменились/);
+ const wrong=transport.readScenario(layout,{...snapshot,root:'/home/other'});
+ await next();
+ respond(socket,['private']);
+ await assert.rejects(wrong,/изменились/);
+ assert.ok(socket.commands.every(cmd=>cmd==='/config'));
+});
+
+test('scenario requires final settings on the same socket and cannot survive an auth challenge',async t=>{
+ for(const action of ['auth','close','timeout']){
+  const {transport,socket}=await fixture(t);
+  if(action==='timeout')transport.requestTimeout=30;
+  const result=transport.readScenario(layout,localRows(frames,layout));
+  await next();
+  for(const name of ['itemsj','widget','config'])socket.receive(packet(name,frames[name]));
+  socket.receive(packet('scenar','private'));
+  assert.ok(transport.pending);
+  if(action==='auth')socket.receive('/authreq|');
+  if(action==='close')socket.close();
+  await assert.rejects(result,action==='auth'?/вход/:/полный ответ/);
+  socket.receive(packet('settin',frames.settin));
+  assert.equal(transport.configRead,null);
+  assert.equal(transport.pending,null);
+  assert.deepEqual(socket.commands,['/config']);
+ }
 });

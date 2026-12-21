@@ -1147,7 +1147,9 @@ async function checkDisplayOrder(browser,url) {
           }
           return;
         }
-        for(const [key,value] of Object.entries(frames[command]||{})){
+        for(const [key,original] of Object.entries(frames[command]||{})){
+          const value=key==='scenar'&&window.testScenario!==undefined?window.testScenario:original;
+          if(key==='scenar'&&value===null)continue;
           const data=new TextEncoder().encode(key+'|0012|'+(key==='scenar'?value:JSON.stringify(value)));
           queueMicrotask(()=>this.onmessage({data:data.buffer}));
         }
@@ -1274,7 +1276,58 @@ async function checkDisplayOrder(browser,url) {
   await page.shows('Элементы · 3 из 3');
   await page.click('Сценарий');
   await page.shows('Открыть scenario.txt');
+  const espText='\uFEFF# 🌡️\r\nif onStart then hidden=a\r\nif b then a=1';
+  const previous=await page.evaluate('sent.filter(c=>c!=="/pi")');
+  const scenarioStorage=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage])');
+  const stored=await scenarioStorage();
+  const currentText=()=>page.evaluate('document.querySelector(".local-scenario textarea").value');
+  const requestScenario=async text=>{
+    await page.evaluate('window.testScenario='+JSON.stringify(text));
+    await page.evaluate('document.querySelector(".local-scenario .esp-read").click()');
+  };
+  await requestScenario(espText);
+  await page.shows('Файл с ESP');
+  await page.shows('На ESP · 3');
+  assert.equal(await currentText(),espText.slice(1).replaceAll('\r\n','\n'));
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:730,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".local-scenario[open],.local-scenario .body,.local-scenario .intro")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  const saved=await page.evaluate(`(async()=>{
+    const click=HTMLAnchorElement.prototype.click;
+    let download;
+    HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(async r=>({bytes:[...new Uint8Array(await r.arrayBuffer())],name:this.download}))};
+    try{document.querySelector('.local-scenario .backup').click();return await download}
+    finally{HTMLAnchorElement.prototype.click=click}
+  })()`);
+  assert.deepEqual(saved,{name:'scenario-esp.txt',bytes:[...new TextEncoder().encode(espText)]});
+  await requestScenario(null);
+  await page.shows('ESP не передал сценарий');
+  assert.equal(await currentText(),espText.slice(1).replaceAll('\r\n','\n'));
+  await requestScenario('bad\0text');
+  await page.shows('ESP передал некорректный текст сценария.');
+  assert.equal(await currentText(),espText.slice(1).replaceAll('\r\n','\n'));
+  await requestScenario('if a then b=2');
+  await page.until('document.querySelector(".local-scenario textarea")?.value==="if a then b=2"','fresh scenario');
+  assert.deepEqual(await page.evaluate('sent.filter(c=>c!=="/pi")'),[...previous,...Array(4).fill('/config')]);
+  assert.equal(await scenarioStorage(),stored);
+  await page.evaluate('document.querySelector(".local-scenario .edit").click()');
+  await page.evaluate('document.querySelector(".local-scenario textarea").select()');
+  await page.command('Input.insertText',{text:'if a then b=3'});
+  await page.shows('Есть изменения');
+  assert.ok(await page.evaluate('!document.querySelector(".local-scenario .esp-read")'));
   await page.evaluate('window.simulateClose()');
+  await page.shows('Связь с ESP потеряна.');
+  assert.equal(await currentText(),'if a then b=3');
+  await page.until('document.querySelector(".local-scenario .compare")?.disabled===false','offline draft');
+  await page.evaluate('document.querySelector(".local-scenario .compare").click()');
+  await page.shows('Сравнение с исходником');
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".scenario-copy code")].map(n=>n.textContent)'),['if a then b=2','if a then b=3']);
+  await page.click('К редактированию');
+  await page.until('!document.querySelector(".scenario-copy")','closed comparison');
+  await page.evaluate('document.querySelector(".local-scenario .heading button").click()');
+  await page.until('!document.querySelector(".local-scenario")','released offline draft');
+  console.log('LAN ESP scenario passed: authorized fresh reads, exact backup, missing and invalid replies, offline draft');
   await page.shows('Соединение с контроллером закрыто.');
   await page.shows('Открыть панель');
   assert.ok(await page.evaluate('!document.querySelector(".local-scenario,.undo,.dashboard-grid,header .connection-toggle,header .menu-toggle")'));

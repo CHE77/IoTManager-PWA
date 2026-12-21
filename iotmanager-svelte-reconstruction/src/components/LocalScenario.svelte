@@ -1,12 +1,13 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
- import {filterReferences,inspectScenario,readLocalScenario} from '../lib/localScenario.js';
+ import {downloadScenario,filterReferences,inspectScenario,readLocalScenario} from '../lib/localScenario.js';
  import {planScenarioEdit} from '../lib/scenarioEdit.js';
 
  import ScenarioCopy from './ScenarioCopy.svelte';
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
 
- export let rows,controller,onClose;
+ export let rows,controller,onClose,connected,readScenario;
+ let fromEsp=false,loadingEsp=false;
  let dialog,picker,editor,report,active,position=0,location,request=0,reading=false,error='';
  let filter='all',query='',limit=40,copying=false;
  let editing=false,source,draft='',timer,pending=false,editPreview=null;
@@ -73,12 +74,36 @@
   }catch(e){error=e.message}
  }
 
+ export function hasContent(){
+  return !!report||editing||loadingEsp;
+ }
+ async function openEsp(){
+  if(reading||editing||!connected)return;
+  const token=++request;
+  reading=loadingEsp=true;
+  error='';
+  try{
+   const file=await readScenario();
+   if(token!==request||!connected)return;
+   let result;
+   try{result=await readLocalScenario(file,rows)}
+   catch{throw Error('ESP передал некорректный текст сценария. Проверьте кодировку UTF-8.')}
+   if(token!==request||!connected)return;
+   resetSelection();
+   report=result;
+   fromEsp=true;
+  }catch(e){
+   if(token===request)error=e.message;
+  }finally{
+   if(token===request)reading=loadingEsp=false;
+  }
+ }
  async function openFile(){
   const file=picker.files[0];
   picker.value='';
   if(!file)return;
   const token=++request;
-  copying=false;
+  copying=fromEsp=false;
   report=null;
   resetSelection();
   reading=true;
@@ -123,22 +148,29 @@
  </div>
  <div class="body">
   <div class="intro">
-   <span>ESP · <bdi>{controller}</bdi></span>
+   <span>ESP · <bdi>{controller}</bdi>{#if fromEsp} · Файл с ESP{:else if report&&(!editing||source)} · Локальный файл{/if}</span>
    {#if editing}
     <button class="discard" on:click={()=>finishEditing()}>Отменить правки</button>
     <button class="primary compare" disabled={!changed||pending||!!error||!draft.trim()||report.issues.length>0||!report.complete} on:click={compare}>Сравнить</button>
    {:else}
     <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
-    <button class="primary" disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
+    {#if connected}
+     <button class="primary esp-read" disabled={reading} on:click={openEsp}>{fromEsp?'Обновить с ESP':'Прочитать с ESP'}</button>
+    {/if}
+    {#if fromEsp}
+     <button class="backup" disabled={reading} on:click={()=>downloadScenario(report.original,'scenario-esp.txt')}>Скачать исходник</button>
+    {/if}
+    <button disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
     <button class="edit" disabled={reading} on:click={startEditing}>{report?'Редактировать':'Создать сценарий'}</button>
     {#if report?.entries.some(group=>canRenameReference(group.id))}
-     <button class="replace" disabled={!report.complete||report.issues.length>0} on:click={()=>copying=true}>Заменить ID</button>
+     <button class="replace" disabled={reading||!report.complete||report.issues.length>0} on:click={()=>copying=true}>Заменить ID</button>
     {/if}
    {/if}
   </div>
-  {#if reading}<p role="status">Проверка привязок…</p>
+  {#if !connected}<p class="warning" role="status">Связь с ESP потеряна. {#if report}Текст остался в этом окне. {/if}Список элементов получен до отключения.</p>{/if}
+  {#if reading}<p role="status">{loadingEsp?'Чтение scenario.txt с ESP…':'Проверка привязок…'}</p>
   {:else if !report}
-   <p>Выберите свой файл scenario.txt в кодировке UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
+   <p>{#if connected}Прочитайте scenario.txt с ESP или откройте свой файл.{:else}Откройте свой файл scenario.txt.{/if} Поддерживается UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
    <p>Создайте сценарий с нуля или отредактируйте копию файла. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
   {/if}
   {#if error}<p role="alert" class="warning">{error}</p>{/if}

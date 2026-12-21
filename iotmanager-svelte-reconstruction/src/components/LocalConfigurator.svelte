@@ -8,12 +8,11 @@
  import LocalTabEdit from './LocalTabEdit.svelte';
  import LocalViewFile from './LocalViewFile.svelte';
  import PanelConfigCopy from './PanelConfigCopy.svelte';
- import LocalScenario from './LocalScenario.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
  const changeView=getContext(viewChange);
- export let onBusy,selected='',menu=null,undoKey='';
+ export let onBusy,onScenario,selected='',menu=null,undoKey='';
  let visibility='all',tools,pageOrder=[];
  $: storageKey=snapshot?orderKey('esp',snapshot.root):'';
  async function choose(page){
@@ -29,7 +28,7 @@
  }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
- let fields=new Map(),editingTab=false,members=null,fileOpen=false,copyOpen=false,scenarioOpen=false;
+ let fields=new Map(),editingTab=false,members=null,fileOpen=false,copyOpen=false;
  function imported(){
   fileOpen=false;
   resetFilters();
@@ -164,7 +163,7 @@
      <button aria-haspopup="dialog" on:click={()=>fileOpen=true}>Файл вида панели</button>
      <button aria-haspopup="dialog" on:click={()=>copyOpen=true}>Копия JSON</button>
     {/if}
-    <button aria-haspopup="dialog" on:click={()=>scenarioOpen=true}>Сценарий</button>
+    <button aria-haspopup="dialog" on:click={()=>onScenario(snapshot,shown)}>Сценарий</button>
     {#if selected}<button aria-haspopup="dialog" on:click={()=>editingTab=true}>Переименовать вкладку</button>{/if}
     {#if fields.size||pageOrder.length||order.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
@@ -173,9 +172,6 @@
     <p class="hint">Выбор сохраняется при поиске и переключении вкладок. Перед переносом проверьте весь список.</p>
    {:else}
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
-   {/if}
-   {#if scenarioOpen}
-    <LocalScenario rows={shown} controller={snapshot.id} onClose={()=>scenarioOpen=false}/>
    {/if}
    {#if copyOpen}
     <PanelConfigCopy {snapshot} {layout} {fields} {order} onClose={()=>copyOpen=false}/>

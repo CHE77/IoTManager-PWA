@@ -1,5 +1,6 @@
 <script>
  import {onMount} from 'svelte';
+ import {downloadScenario} from '../lib/localScenario.js';
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
  import {planScenarioCopy,scenarioTargets} from '../lib/scenarioCopy.js';
 
@@ -23,13 +24,6 @@
    limit=30;
    dialog.scrollTop=body.scrollTop=0;
   }catch(e){error=e.message}
- }
- function download(){
-  const link=document.createElement('a');
-  const url=URL.createObjectURL(new Blob([preview.text],{type:'text/plain;charset=utf-8'}));
-  link.href=url;
-  link.download='scenario-edited.txt';
-  try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
  }
 </script>
 
@@ -96,7 +90,7 @@
   <button on:click={()=>dialog.close()}>{editPreview?'К редактированию':'Отмена'}</button>
   {#if preview}
    {#if !editPreview}<button on:click={()=>{preview=null;dialog.scrollTop=body.scrollTop=0}}>Назад</button>{/if}
-   <button class="primary download" on:click={download}>Скачать scenario-edited.txt</button>
+   <button class="primary download" on:click={()=>downloadScenario(preview.text,'scenario-edited.txt')}>Скачать scenario-edited.txt</button>
   {:else}
    <button class="primary" disabled={!replacements.size} on:click={compare}>Сравнить</button>
   {/if}

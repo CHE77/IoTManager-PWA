@@ -1,7 +1,10 @@
 import {LabTransport} from './transport.js';
+import {maxScenarioBytes} from './localScenario.js';
 import {compareItems,itemWeight} from './config.js';
 import {layoutRoot,validOrder} from './displayOrder.js';
 
+const configFrames=['itemsj','widget','config','settin'];
+const scenarioHeader=new TextEncoder().encode('scenar|0012|');
 const publicFrames=new Set(['connection','params','status','charta','chartb','error']);
 const requests=new Set(['/','/params','/charts','/pi','/auth','/config']);
 const text=value=>typeof value==='string'?value:'';
@@ -41,13 +44,51 @@ export class LocalTransport extends LabTransport {
  emit(msg){
   if(publicFrames.has(msg.header))super.emit(msg);
  }
- async readElements(layout){
+ receive(raw){
+  const capture=this.configRead?.scenario;
+  const p=this.pending;
+  if(this.configRead&&p?.cmd==='/config'&&typeof raw!=='string'){
+   // The browser reassembles standard WS fragments. Keep the original bytes
+   // only for this explicit read, before generic UTF-8 decoding strips the BOM.
+   const bytes=raw instanceof Uint8Array?raw:new Uint8Array(raw);
+   const header=String.fromCharCode(...bytes.subarray(0,6));
+   if(header==='scenar'){
+    if(!capture)return;
+    if(capture.file||capture.invalid||capture.next!==configFrames.indexOf('settin')||
+       !scenarioHeader.every((v,i)=>bytes[i]===v))capture.invalid=true;
+    else if(bytes.length-scenarioHeader.length>maxScenarioBytes)capture.oversize=true;
+    else capture.file=new Blob([bytes.subarray(scenarioHeader.length)],{type:'text/plain;charset=utf-8'});
+    return;
+   }
+   if(capture&&configFrames.includes(header)){
+    if(header!==configFrames[capture.next])capture.invalid=true;
+    capture.next++;
+   }
+  }
+  super.receive(raw);
+ }
+ async readScenario(layout,snapshot){
+  const capture={next:0};
+  let current;
+  try{current=await this.readElements(layout,capture)}
+  catch{throw Error('Не удалось получить полный ответ ESP. Проверьте подключение.')}
+  if(!current)throw Error('ESP запрашивает вход. Обновите конфигурацию и войдите заново.');
+  if(current.root!==snapshot.root||JSON.stringify(current.rows)!==JSON.stringify(snapshot.rows))
+   throw Error('Состав или параметры элементов изменились. Обновите конфигурацию.');
+  if(capture.invalid||capture.next!==configFrames.length)
+   throw Error('Нарушен порядок или формат пакетов сценария.');
+  if(capture.oversize)throw Error('Файл на ESP больше 512 КБ.');
+  if(!capture.file?.size)throw Error('ESP не передал сценарий. Файл может быть пуст или недоступен.');
+  return capture.file;
+ }
+ async readElements(layout,scenario=null){
   const ws=this.socket;
-  if(this.closed||ws?.readyState!==1||this.pending||this.authWait)throw Error('inactive');
+  if(this.closed||ws?.readyState!==1||this.pending||this.authWait||this.configRead)throw Error('inactive');
   if(this.authRequired&&this.authSocket!==ws)return null;
+  this.configRead={scenario};
   try{
    // settin is the last frame. A zero-byte scenario produces no scenar frame.
-   const frames=await this.request('/config',['itemsj','widget','config','settin']);
+   const frames=await this.request('/config',configFrames);
    if(this.closed||ws!==this.socket||ws.readyState!==1)throw Error('inactive');
    return localRows(frames,layout);
   }catch(error){
@@ -55,7 +96,7 @@ export class LocalTransport extends LabTransport {
    // Frames have no request ID. Never reuse a partial reply on a later read.
    if(!this.closed&&ws===this.socket&&ws.readyState===1)this.close();
    throw error;
-  }
+  }finally{this.configRead=null}
  }
  async login(user,password){
   const ws=this.socket;

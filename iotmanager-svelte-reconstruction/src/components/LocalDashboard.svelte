@@ -4,6 +4,7 @@
  import Panel from './Panel.svelte';
  import Dashboard from './Dashboard.svelte';
  import LocalConfigurator from './LocalConfigurator.svelte';
+ import LocalScenario from './LocalScenario.svelte';
  import {LocalTransport} from '../lib/localConfig.js';
  import {localDashboardUrl} from '../lib/target.js';
  import {layoutRoot,orderKey,readPresentation,displayLayout} from '../lib/displayOrder.js';
@@ -50,7 +51,23 @@
  $: key=layout?orderKey('esp',layoutRoot(layout)):'';
  $: shown=layout&&!configuring?displayLayout(layout,readPresentation(key).fields):[];
  let address='',transport=null,layout=null,values={},charts={},error='';
+ let scenario=null,scenarioWindow;
+ function openScenario(snapshot,rows){
+  scenario={snapshot,rows};
+ }
+ async function readScenario(){
+  const current=transport;
+  if(!current||reading)throw Error('Чтение с ESP сейчас недоступно.');
+  reading=true;
+  try{
+   return await current.readScenario(layout,scenario.snapshot);
+  }finally{
+   if(current===transport)reading=false;
+  }
+ }
  function disconnect(){
+  // Keep an open document usable after link loss, without the live session.
+  if(!scenarioWindow?.hasContent())scenario=null;
   last=null;
   undoError='';
   const previous=transport;
@@ -142,8 +159,12 @@
   {#if undoError}<p role="alert" class="error">{undoError}</p>{/if}
  </section>
 {/if}
+{#if scenario}
+ <LocalScenario bind:this={scenarioWindow} rows={scenario.rows} controller={scenario.snapshot.id}
+  {connected} {readScenario} onClose={()=>scenario=null}/>
+{/if}
 {#if layout&&configuring}
- <LocalConfigurator bind:this={configurator} bind:undoKey={configKey} bind:menu bind:selected {transport} {layout} {address} onBusy={value=>reading=value}/>
+ <LocalConfigurator bind:this={configurator} bind:undoKey={configKey} bind:menu bind:selected {transport} {layout} {address} onScenario={openScenario} onBusy={value=>reading=value}/>
 {:else if layout}
  {#key revision}
   <Dashboard bind:menu bind:selected tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
