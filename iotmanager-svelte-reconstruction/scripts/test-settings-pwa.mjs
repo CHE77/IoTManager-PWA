@@ -693,8 +693,50 @@ async function checkLocalScenario(page){
   assert.deepEqual(await entries(),[all[0]]);
   await page.evaluate('document.querySelector(".local-scenario .unknown").click()');
   assert.deepEqual(await selection(),['remote',code.indexOf('remote'),true]);
+  const openCopy=async()=>{
+    await page.click('Заменить ID');
+    await page.shows('Замена ID в копии');
+    assert.equal(await page.evaluate('document.querySelector(".scenario-copy select").value'),'remote');
+    assert.ok(await page.evaluate('document.querySelector(".scenario-copy .primary").disabled'));
+  };
+  const closeCopy=async()=>{
+    await page.evaluate('document.querySelector(".scenario-copy .actions button").click()');
+    await page.until('!document.querySelector(".scenario-copy")','closed scenario copy');
+  };
+  const choose=(index,value)=>page.evaluate('(()=>{const s=document.querySelectorAll(".scenario-copy select")['+index+'];s.value='+JSON.stringify(value)+';s.dispatchEvent(new Event("change"))})()');
+  await openCopy();
+  await choose(1,'hidden');
+  await closeCopy();
+  await openCopy();
+  await choose(1,'a');
+  await choose(0,'a');
+  assert.equal(await page.evaluate('document.querySelectorAll(".scenario-copy select")[1].value'),'');
+  await choose(1,'hidden');
+  await page.click('Сравнить');
+  await page.shows('Изменено строк · 2');
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".scenario-copy .after code")].map(n=>n.textContent)'),['if a then hidden=hidden','if hidden then b.pulse(hidden)']);
+  await page.evaluate('document.querySelector(".scenario-copy .actions button:nth-child(2)").click()');
+  await page.evaluate('document.querySelectorAll(".scenario-copy .pair button")[1].click()');
+  assert.equal(await page.evaluate('document.querySelectorAll(".scenario-copy select")[1].value'),'');
+  await page.click('Сравнить');
+  await page.shows('Ссылки на разные элементы объединятся');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:730,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".scenario-copy[open],.scenario-copy .content,.scenario-copy .actions")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  const copy=await page.evaluate(`(async()=>{
+    const click=HTMLAnchorElement.prototype.click;
+    let download;
+    HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(async r=>({text:await r.text(),name:this.download}))};
+    try{document.querySelector('.scenario-copy .download').click();return await download}
+    finally{HTMLAnchorElement.prototype.click=click}
+  })()`);
+  assert.deepEqual(copy,{name:'scenario-edited.txt',text:code.replace('remote','a').replaceAll('\n','\r\n')});
+  await closeCopy();
+  assert.equal(await page.evaluate('document.querySelector(".local-scenario textarea").value'),code);
   await load('if a then b=1\nif b hidden=2');
   await page.shows('Проверка остановлена.');
+  assert.ok(await page.evaluate('document.querySelector(".local-scenario .replace").disabled'));
   await page.evaluate('document.querySelector(".local-scenario .issues button").click()');
   assert.equal((await selection())[0],'hidden');
   await load('bad\0text');

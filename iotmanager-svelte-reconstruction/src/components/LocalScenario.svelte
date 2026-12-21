@@ -2,9 +2,12 @@
  import {onMount,onDestroy,tick} from 'svelte';
  import {filterReferences,readLocalScenario} from '../lib/localScenario.js';
 
+ import ScenarioCopy from './ScenarioCopy.svelte';
+ import {canRenameReference} from '../lib/scenarioDiagnostics.js';
+
  export let rows,controller,onClose;
  let dialog,picker,editor,report,active,position=0,location,request=0,reading=false,error='';
- let filter='all',query='',limit=40;
+ let filter='all',query='',limit=40,copying=false;
  $: matches=report?filterReferences(report.entries,filter,query):[];
  onMount(()=>dialog.showModal());
  onDestroy(()=>{request++});
@@ -14,6 +17,7 @@
   picker.value='';
   if(!file)return;
   const token=++request;
+  copying=false;
   report=null;
   active=null;
   location=null;
@@ -64,11 +68,14 @@
    <span>ESP · <bdi>{controller}</bdi></span>
    <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
    <button class="primary" disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
+   {#if report?.entries.some(group=>canRenameReference(group.id))}
+    <button class="replace" disabled={!report.complete||report.issues.length>0} on:click={()=>copying=true}>Заменить ID</button>
+   {/if}
   </div>
   {#if reading}<p role="status">Проверка привязок…</p>
   {:else if !report}
    <p>Выберите свой файл scenario.txt в кодировке UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
-   <p>Файл откроется только для чтения. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
+   <p>Замены ID можно скачать отдельным файлом. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
   {/if}
   {#if error}<p role="alert" class="warning">{error}</p>{/if}
   {#if report}
@@ -80,6 +87,7 @@
    </div>
    {#if !report.complete}<p class="warning" role="alert">Проверка остановлена. Показаны только разобранные ссылки.</p>{/if}
    {#if report.issues.length}
+    <p class="warning">Замена ID доступна после устранения ошибок в файле.</p>
     <div class="issues">
      {#each report.issues as issue}
       <button on:click={()=>jump(issue)}>Строка {issue.line} · {issue.message}</button>
@@ -134,6 +142,9 @@
    {/if}
   {/if}
  </div>
+ {#if copying}
+  <ScenarioCopy {report} {rows} {active} onClose={()=>copying=false}/>
+ {/if}
 </dialog>
 
 <style>

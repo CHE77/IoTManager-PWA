@@ -238,6 +238,12 @@ npm run compare:layout -- ~/Downloads/iotmanager-config-backup.json
 
 Exit status 0 = equal, 1 = mismatch or generation failure, 2 = invalid/unreadable backup. This comparison does not establish whether the saved layout is stale, manually edited or produced by a different firmware revision. Inspect the actual differences before changing the generator or enabling hardware writes.
 
+### Замена ID в копии scenario.txt · client.30
+
+В окне «Сценарий» откройте файл, выберите ссылку и нажмите «Заменить ID». Выберите новый ID из конфигурации ESP. Можно задать несколько замен. Каждая применяется ко всем ссылкам на исходный ID за один проход. Например, при заменах A → B и B → C ссылки на A станут ссылками на B.
+
+Нажмите «Сравнить» и проверьте изменённые строки, особенно сетевые ID, объединение ссылок и совместимость команд. «Назад» позволяет изменить выбор. «Скачать scenario-edited.txt» сохраняет отдельную копию с исходными переносами строк и BOM, если он был. Просмотр исходника остаётся открытым. При ошибках разбора или размере результата свыше 512 КБ скачивание недоступно.
+
 ### Просмотр scenario.txt · client.29
 
 Откройте «Локальная сеть» → «Конфигуратор» → «Сценарий» → «Открыть scenario.txt». Выберите свой текстовый файл в кодировке UTF-8 размером до 512 КБ. Файл открывается для чтения в этом окне. Приложение не запускает сценарий, не отправляет файл на ESP и не записывает его в хранилище браузера.

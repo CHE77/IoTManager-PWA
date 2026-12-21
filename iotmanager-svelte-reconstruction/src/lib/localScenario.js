@@ -7,9 +7,10 @@ export const maxScenarioBytes=512*1024;
 // configuration, string literals or source lines to the reference list.
 export async function readLocalScenario(file,rows){
  if(file.size>maxScenarioBytes)throw Error('Файл больше 512 КБ.');
- let text;
+ let text,original;
  try{
-  text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).replace(/\r\n?/g,'\n');
+  original=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+  text=original.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
   if(text.includes('\0'))throw Error();
  }catch{throw Error('Выберите текстовый файл сценария в кодировке UTF-8.')}
  const elements=new Map(rows.map(row=>[row.id,row]));
@@ -34,7 +35,7 @@ export async function readLocalScenario(file,rows){
  });
  const priority={unknown:0,local:1,event:2};
  const entries=[...groups.values()].sort((a,b)=>priority[a.kind]-priority[b.kind]);
- return {text,...scan,entries,counts};
+ return {text,original,...scan,entries,counts};
 }
 
 export function filterReferences(entries,kind,query){
