@@ -1,25 +1,30 @@
 <script>
  import {tick} from 'svelte';
- import {ordered,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
- export let items,order=[],storageKey='',grouped=false;
+ import {displayTab,presentationOrder,tabOrder,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
+ export let items,order=[],storageKey='',grouped=false,selected='';
+ let initial=[],comparing=false,list;
  let loaded='',dialog,editing=null,error='',notice='',source='';
  $: ids=items.map(item=>item.id);
+ $: sortable=selected?items.filter(row=>displayTab(row)===selected).length>1:order.length>0||ids.length>1;
  $: if(loaded!==storageKey){
   loaded=storageKey;
   order=readPresentation(storageKey).ids;
   error='';
  }
- $: signature=JSON.stringify([storageKey,items.map(x=>[x.id,x.page])]);
+ $: signature=JSON.stringify([storageKey,selected,items.map(x=>[x.id,x.page])]);
  $: if(editing&&signature!==source)dialog.close();
  function start(){
   source=signature;
-  editing=ordered(items,order).slice();
+  const rows=presentationOrder(items,order);
+  editing=selected?rows.filter(row=>displayTab(row)===selected):rows.slice();
+  initial=sections(editing,grouped);
+  comparing=false;
   notice='';
   error='';
   tick().then(()=>{if(dialog?.isConnected&&editing&&signature===source)dialog.showModal()});
  }
  function sections(rows,grouped){
-  if(!grouped)return [{page:'',rows}];
+  if(!grouped||selected)return [{page:'',rows}];
   const byPage=new Map();
   for(const row of rows){
    if(!byPage.has(row.page))byPage.set(row.page,[]);
@@ -40,33 +45,57 @@
   (preferred.disabled?container.querySelector('button:enabled'):preferred)?.focus({preventScroll:true});
   container.scrollIntoView({block:'nearest'});
  }
+ function compare(){
+  comparing=!comparing;
+  list.scrollTop=0;
+ }
  function apply(reset){
   if(!editing||signature!==source)return;
-  const next=reset?[]:mergeOrder(order,editing.map(row=>row.id));
-  if(storageKey){
-   try{
-    saveDisplayOrder(storageKey,next);
-   }catch{error='Не удалось сохранить порядок в браузере.';return}
-  }
-  order=next;
+  const moved=editing.map(row=>row.id);
+  try{
+   const next=selected?tabOrder(items,order,selected,reset?null:moved)
+    :reset?[]:mergeOrder(order,moved);
+   if(storageKey)saveDisplayOrder(storageKey,next);
+   order=next;
+  }catch{error='Не удалось сохранить порядок в браузере.';return}
   dialog.close();
  }
 </script>
-{#if order.length||ids.length>1}
+{#if sortable}
  {#if !validOrder(ids)}<p role="status">Для изменения порядка нужны уникальные ID длиной до 128 символов.</p>{/if}
- {#if order.length}<p class="custom">Задан свой порядок. «Сбросить» отменит ручную сортировку.</p>{/if}
+ {#if order.length}<p class="custom">{selected?'«Сбросить» вернёт исходный порядок только на этой вкладке.':'Задан свой порядок. «Сбросить» отменит ручную сортировку.'}</p>{/if}
  <button type="button" class="arrange" disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">Порядок элементов</button>
 {/if}
 <dialog bind:this={dialog} aria-label="Порядок элементов" on:close={event=>{if(!event.currentTarget.open)editing=null}}>
  {#if editing}
   <div class="heading">
-   <h2>Порядок элементов</h2>
+   <div class="title">
+    <h2>Порядок элементов</h2>
+    <button type="button" aria-pressed={comparing} on:click={compare}>{comparing?'Изменить':'Сравнить'}</button>
+   </div>
+   {#if selected}<p class="scope">Вкладка «<bdi>{selected}</bdi>» · {editing.length}</p>{/if}
    <p>{storageKey?'Сохранится в этом браузере для выбранного контроллера.':'Действует до закрытия сеанса.'} Конфигурация устройства не изменится.</p>
    <span role="status">{notice}</span>
   </div>
-  <div class="list">
-   {#each sections(editing,grouped) as section (section.page)}
+  <div class="list" bind:this={list}>
+   {#each sections(editing,grouped) as section,index (section.page)}
     {#if section.page}<h3>{section.page}</h3>{/if}
+    {#if comparing}
+     <table aria-label={section.page||selected||'Сравнение порядка'}>
+      <thead><tr><th>№</th><th>Было</th><th>Станет</th></tr></thead>
+      <tbody>
+       {#each section.rows as row,i (row.id)}
+        {@const previous=initial[index].rows[i]}
+        <tr class:changed={previous.id!==row.id}>
+         <th scope="row">{i+1}</th>
+         {#each [previous,row] as item}
+          <td><bdi>{item.label||item.id}</bdi>{#if item.label&&item.label!==item.id}<small>{item.id}</small>{/if}</td>
+         {/each}
+        </tr>
+       {/each}
+      </tbody>
+     </table>
+    {:else}
     <ol>
      {#each section.rows as row,i (row.id)}
       <li>
@@ -77,6 +106,7 @@
       </li>
      {/each}
     </ol>
+    {/if}
    {/each}
   </div>
   {#if error}<p role="alert">{error}</p>{/if}
@@ -93,11 +123,18 @@
  dialog::backdrop{background:#17263880}
  .heading,footer,.list{padding:10px 14px}
  .heading{background:#f1f7f7}
+ .title{display:flex;align-items:center;justify-content:space-between;gap:4px}
+ .title button{padding:4px 7px;flex-shrink:0}
+ .scope{font-weight:600;color:#116964}
+ table{width:100%;table-layout:fixed;border-collapse:collapse}
+ th,td{padding:7px 5px;text-align:left;white-space:normal;overflow-wrap:anywhere;border-bottom:1px solid #dde5e8}
+ th:first-child{width:3em}
+ .changed td:last-child{background:#e4f5ef;color:#115b51;font-weight:bold}
  h2,h3,p{margin:0;line-height:1.4}
  h2{font-size:18px}
  p,small,.heading span{font-size:13px;color:#536673}
  .heading span{display:block;min-height:1.35em;color:#116964}
- .list{overflow:auto;overscroll-behavior:contain}
+ .list{min-height:0;overflow:auto;overscroll-behavior:contain}
  h3{font-size:15px;color:#116964}
  ol{padding:0;margin:0 0 10px}
  li,footer{display:flex;gap:6px;align-items:center}
@@ -113,5 +150,5 @@
  footer{flex-wrap:wrap;border-top:1px solid #dde5e8;justify-content:flex-end}
  footer button:first-child{margin-right:auto}
  .save{color:white;background:#116964}
- @media(max-width:390px){footer{padding:8px}footer button{padding:6px}}
+ @media(max-width:390px){.title h2{font-size:15px;text-align:left}footer{padding:8px}footer button{padding:6px}}
 </style>

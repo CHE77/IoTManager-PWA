@@ -89,6 +89,37 @@ export function ordered(rows,ids,getId=row=>row.id){
  return [...rows].sort((a,b)=>position(a)-position(b));
 }
 
+// The LAN dashboard cannot see items without widgets. Until the user orders
+// them in the configurator, keep those rows in their controller positions.
+export function presentationOrder(rows,ids){
+ if(!ids.length)return rows;
+ const known=new Set(ids);
+ const pinned=row=>row.widget===''&&!known.has(row.id);
+ const ranked=ordered(rows.filter(row=>!pinned(row)),ids);
+ let i=0;
+ return rows.map(row=>pinned(row)?row:ranked[i++]);
+}
+
+export const displayTab=row=>row.page||'Без вкладки';
+
+// A tab changes only the slots it already occupies. A null replacement
+// restores that tab's controller order without resetting the other tabs.
+export function tabOrder(items,previous,tab,replacement){
+ const source=items.filter(row=>displayTab(row)===tab).map(row=>row.id);
+ const next=replacement??source;
+ const members=new Set(source);
+ if(!tab||!validOrder(next)||members.size!==next.length||next.some(id=>!members.has(id)))
+  throw Error('Invalid tab order');
+ const base=presentationOrder(items,previous).map(row=>row.id);
+ const current=base.filter(id=>members.has(id));
+ if(current.every((id,i)=>id===next[i]))return previous;
+ const known=new Set(base);
+ if(previous.filter(id=>!known.has(id)).length+base.length>1024)throw Error('Order limit');
+ const result=mergeOrder(previous,mergeOrder(base,next));
+ if(result.length===items.length&&result.every((id,i)=>id===items[i].id))return [];
+ return result;
+}
+
 // Keep slots for hidden items and widgets still in flight during HELLO.
 export function mergeOrder(previous,visible){
  const present=new Set(visible);

@@ -1,6 +1,6 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
- import {ordered,orderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {displayTab,presentationOrder,orderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
  import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
@@ -9,7 +9,6 @@
  export let transport,layout,address;
  export let onBusy,selected='',menu=null;
  let visibility='all',tools;
- const tab=row=>row.page||'Без вкладки';
  async function choose(page){
   selected=page;
   await tick();
@@ -35,10 +34,10 @@
   }catch{error='Не удалось сбросить настройки браузера.'}
  }
  $: term=query.trim().toLowerCase();
- $: pages=[...new Set(shown.map(tab))].sort();
+ $: pages=[...new Set(shown.map(displayTab))].sort();
  $: if(snapshot&&selected&&!pages.includes(selected))selected='';
- $: rows=ordered(shown,order).filter(row=>
-  (!selected||tab(row)===selected)&&
+ $: rows=presentationOrder(shown,order).filter(row=>
+  (!selected||displayTab(row)===selected)&&
   (visibility==='all'||Boolean(row.widget)===(visibility==='widget'))&&
   (!term||[row.id,row.label,row.subtype,row.page,row.widget].some(value=>value.toLowerCase().includes(term))));
 
@@ -110,9 +109,9 @@
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
     {#if fields.size}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
-    <DisplayOrder items={shown} bind:order storageKey={orderKey('esp',snapshot.root)}/>
+    <DisplayOrder items={shown} {selected} bind:order storageKey={orderKey('esp',snapshot.root)}/>
    </div>
-   <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик откроет вкладку целиком.':'Черновик откроет все элементы.'} Ручная сортировка охватывает весь список.{/if}</p>
+   <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
    {#if draftOpen}
     <LocalOrderDraft {selected} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}

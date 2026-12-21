@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderKey,layoutRoot,validOrder,ordered,mergeOrder,dashboardItems} from '../src/lib/displayOrder.js';
+import {orderKey,layoutRoot,validOrder,ordered,mergeOrder,dashboardItems,tabOrder,presentationOrder} from '../src/lib/displayOrder.js';
 
 test('display order belongs to one endpoint, principal, prefix and controller',()=>{
  const profile={url:'wss://example.invalid/mqtt',username:'reader',password:'unused'};
@@ -54,4 +54,36 @@ test('LAN uses controller weight and description, and final indices for legacy r
  assert.deepEqual(dashboardItems(layout).map(x=>x.id),['d','c','b','a']);
  assert.deepEqual(dashboardItems(layout.map(({w,...rest})=>rest)).map(x=>x.id),['c','b','a','d']);
  assert.equal(layout[0].topic,'a');
+});
+
+test('manual tab sort fills existing slots, retaining absent, hidden and other tab IDs',()=>{
+ const items=['a','b','c','d','e'].map((id,i)=>({id,page:i%2?'B':'A'}));
+ const previous=Object.freeze(['d','a','missing','b','e','c']);
+ const next=tabOrder(items,previous,'A',['e','c','a']);
+ assert.deepEqual(tabOrder(items,['d'],'A',null),['d']);
+ assert.deepEqual(next,['d','e','missing','b','c','a']);
+ assert.deepEqual(tabOrder(items,next,'A',null),['d','a','missing','b','c','e']);
+ assert.deepEqual(tabOrder(items,[],'B',['d','b']),['a','d','c','b','e']);
+ assert.deepEqual(tabOrder(items,['a','d','c','b','e'],'B',null),[]);
+ assert.deepEqual(tabOrder(items,['b','a'],'A',['c','e','a']),['b','c','e','d','a']);
+ for(const bad of [['a'],['a','a','c'],['a','b','e']])assert.throws(()=>tabOrder(items,previous,'A',bad));
+});
+
+test('newly discovered non-widget rows keep their slots when opening configuration',()=>{
+ const items=['a','hidden','b','other'].map(id=>({id,widget:id==='hidden'?'':'text',page:id==='other'?'B':''}));
+ const visible=tabOrder(items.filter(row=>row.widget),[],'Без вкладки',['b','a']);
+ assert.deepEqual(presentationOrder(items,visible).map(row=>row.id),['b','hidden','a','other']);
+ const saved=tabOrder(items,visible,'Без вкладки',['hidden','b','a']);
+ assert.deepEqual(saved,['hidden','b','a','other']);
+ assert.deepEqual(tabOrder(items,saved,'Без вкладки',null),[]);
+});
+
+test('tab order keeps a chart date attached and refuses to discard excess pending IDs',()=>{
+ const chart={topic:'/test/unit/c',page:'Дом',widget:'chart'};
+ const date={topic:chart.topic+'-date',page:'Дом',widget:'input',name:'inputDate'};
+ const items=dashboardItems([chart,date,{topic:'/test/unit/a',page:'Дом',widget:'text'}]);
+ const order=tabOrder(items,[],'Дом',['a','c']);
+ assert.deepEqual(order,['a','c']);
+ assert.equal(ordered(items,order)[1].date,date);
+ assert.throws(()=>tabOrder(items,Array.from({length:1024},(_,i)=>String(i)),'Дом',['a','c']));
 });

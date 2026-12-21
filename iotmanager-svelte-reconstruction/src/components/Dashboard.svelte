@@ -25,7 +25,7 @@
  $: shown=tabMenu&&selected?[selected]:pages;
 </script>
 {#if !visible.length}<Panel title="Ваша панель управления пуста">Добавьте новые элементы в конфигураторе.</Panel>{/if}
-<DisplayOrder {items} {storageKey} bind:order grouped/>
+<DisplayOrder {items} {storageKey} {selected} bind:order grouped/>
 {#if tabMenu}
  {#key storageKey}<DashboardMenu bind:this={menu} {pages} {selected} onSelect={choose}/>{/key}
 {/if}

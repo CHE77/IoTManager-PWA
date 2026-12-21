@@ -1,15 +1,15 @@
 <script>
  import {onMount} from 'svelte';
  import {orderSource,reviewOrder,orderPreview} from '../lib/localOrderDraft.js';
- import {displayRow,orderKey,ordered,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {displayRow,displayTab,orderKey,presentationOrder,saveDisplayOrder} from '../lib/displayOrder.js';
  import DraftPreview from './DraftPreview.svelte';
 
  export let snapshot,layout,order,fields,onClose,selected='';
  // Membership follows the saved presentation when the dialog opens.
  const members=selected?new Set(snapshot.rows
-  .filter(row=>(displayRow(row,fields).page||'Без вкладки')===selected)
+  .filter(row=>displayTab(displayRow(row,fields))===selected)
   .map(row=>row.id)):null;
- const editable=ordered(snapshot.rows,order).filter(row=>!members||members.has(row.id));
+ const editable=presentationOrder(snapshot.rows,order).filter(row=>!members||members.has(row.id));
  let captions=new Map(fields),editingText=false;
  $: tabs=[...new Set([...snapshot.rows.map(row=>row.page),...Array.from(captions.values(),v=>v.page)].filter(Boolean))].sort();
  let dialog,source,edits=new Map(),preview=null,error='',query='',onlyChanged=false;

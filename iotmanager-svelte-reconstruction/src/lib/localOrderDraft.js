@@ -1,6 +1,6 @@
 import {compareItems} from './config.js';
 import {previewPanel} from './configDraft.js';
-import {dashboardItems,displayRow,mergeOrder,ordered,validCaption,validOrder} from './displayOrder.js';
+import {dashboardItems,displayRow,mergeOrder,ordered,presentationOrder,validCaption,validOrder} from './displayOrder.js';
 
 // Match the live layout once, before editing. Only the safe preview fields
 // survive this step. A chart's generated date has no separate weight.
@@ -61,7 +61,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
  // Freeze the original slots, including other tabs and hidden rows. Moving
  // an item to a new tab while editing must not remove it from this draft.
  if(members){
-  const base=ordered(source.rows,savedOrder).map(row=>row.id);
+  const base=presentationOrder(source.rows,savedOrder).map(row=>row.id);
   if(!changes.some(change=>!change.field))return {...result,ids:base};
   const selected=rows.filter(row=>members.has(row.id));
   selected.sort((a,b)=>compareItems(a,b)||a.sourceIndex-b.sourceIndex);
@@ -71,7 +71,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
  // equal weight and equal description, as the embedded stable sort does.
  rows.sort((a,b)=>compareItems(a,b)||a.sourceIndex-b.sourceIndex);
  // A caption-only change must not undo an existing browser arrangement.
- const sorted=changes.some(change=>!change.field)?rows:ordered(rows,savedOrder);
+ const sorted=changes.some(change=>!change.field)?rows:presentationOrder(rows,savedOrder);
  return {...result,ids:sorted.map(row=>row.id)};
 }
 

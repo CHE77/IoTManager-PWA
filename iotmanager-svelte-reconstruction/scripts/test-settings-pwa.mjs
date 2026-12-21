@@ -166,7 +166,9 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await app.click('Сведения');
   await checkOverview(app);
   await checkTabMenu(app,'Сад','third');
-  await changeOrder(app,'second');
+  await chooseTab(app,'Дом');
+  await checkTabOrder(app,['first','second']);
+  await chooseTab(app,'Все вкладки');
   await app.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="second"','Classic order');
   await app.command('Network.emulateNetworkConditions',{
     offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1
@@ -335,6 +337,32 @@ async function changeOrder(page,id) {
   await page.until('!document.querySelector("dialog[open]")','order saved');
 }
 
+async function checkTabOrder(page,ids){
+  const before=await page.evaluate('JSON.stringify(localStorage)');
+  const open=async()=>{
+    await page.click('Порядок элементов');
+    await page.until('document.querySelector("dialog[open] .scope")','tab-specific order');
+    assert.deepEqual(await page.evaluate('[...document.querySelectorAll("dialog[open] li strong")].map(n=>n.innerText)'),ids);
+    await page.evaluate('document.querySelectorAll("dialog[open] li")[1].querySelector("button").click()');
+    await page.click('Сравнить');
+    await page.until('document.querySelector("dialog[open] tr.changed")','order comparison');
+    const labels=await page.evaluate('[...document.querySelectorAll("dialog[open] tr.changed")].map(row=>[...row.querySelectorAll("td")].map(td=>td.querySelector("small")?.innerText||td.innerText))');
+    assert.deepEqual(labels,[[ids[0],ids[1]],[ids[1],ids[0]]]);
+    assert.equal(await page.evaluate('JSON.stringify(localStorage)'),before);
+  };
+  await open();
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll("dialog[open],dialog[open] .list")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('Изменить');
+  await page.click('Отмена');
+  assert.equal(await page.evaluate('JSON.stringify(localStorage)'),before);
+  await open();
+  await page.click('Применить');
+  await page.until('!document.querySelector("dialog[open]")','applied tab order');
+}
+
 async function checkTabMenu(page,tab,widget) {
   const open=async()=>{
     await page.evaluate('document.querySelector("header .menu-toggle").click()');
@@ -420,7 +448,7 @@ async function checkOrderDraft(page) {
   console.log('LAN order draft passed: invalid values, comparison, cancel, responsive layout and local-only apply');
 }
 
-async function chooseLocalTab(page,name){
+async function chooseTab(page,name){
   await page.evaluate('document.querySelector("header .menu-toggle").click()');
   await page.until('document.querySelector(".tab-dialog[open]")','local tab menu');
   await page.evaluate('[...document.querySelectorAll(".tab-dialog[open] nav button")].find(b=>b.textContent.trim()==='+JSON.stringify(name)+').click()');
@@ -474,12 +502,20 @@ async function checkCaptionDraft(page){
   await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
   await checkTabMenu(page,'Дом','B');
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
-  await chooseLocalTab(page,'Дом');
+  await chooseTab(page,'Дом');
   await page.click('Конфигуратор');
   await page.shows('Вкладка · Дом');
   await page.shows('Элементы · 2 из 3');
   const afterRead=await page.evaluate('sent.filter(x=>x!=="/pi")');
-  await chooseLocalTab(page,'Балкон');
+  const savedOrder=()=>page.evaluate('JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith("iotm.order.v1."))))');
+  const saved=await savedOrder();
+  await checkTabOrder(page,['b','hidden']);
+  assert.deepEqual(await savedOrder(),{...saved,ids:['a','hidden','b']});
+  await page.click('Порядок элементов');
+  await page.click('Сбросить');
+  assert.deepEqual(await savedOrder(),saved);
+  await chooseTab(page,'Балкон');
+  assert.ok(await page.evaluate('!document.querySelector(".local-config .arrange")'));
   await page.shows('Элементы · 1 из 3');
   assert.equal(await page.evaluate('document.querySelector(".local-config li strong").innerText'),'Датчик <1>');
   await page.click('Панель');
@@ -583,7 +619,8 @@ async function checkDisplayOrder(browser,url) {
   await page.shows('IP контроллера');
   await page.click('Подключение');
   assert.ok(await page.evaluate('document.querySelector("#connection-settings").hidden'));
-  await changeOrder(page,'a');
+  await chooseTab(page,'Дом');
+  await checkTabOrder(page,['b','a']);
   await page.click('Порядок элементов');
   await page.until('document.querySelector("dialog[open] li")','reopened order editor');
   // The previous close event can arrive after showModal() on the same dialog.
@@ -598,6 +635,7 @@ async function checkDisplayOrder(browser,url) {
   })()`),'delayed close must preserve the new edit');
   await page.click('Сбросить');
   await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN reset');
+  await chooseTab(page,'Все вкладки');
   assert.ok(await page.evaluate('sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
   await page.click('Конфигуратор');
   await page.shows('Пароль ESP');
