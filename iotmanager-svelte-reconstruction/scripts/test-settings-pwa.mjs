@@ -567,6 +567,72 @@ async function checkTabRename(page,savedOrder,saved){
   console.log('LAN tab rename passed: filters, collision, cancel, comparison, positions and active selection');
 }
 
+async function checkTabMove(page,savedOrder){
+  const before=await savedOrder();
+  const commands=()=>page.evaluate('sent.filter(x=>x!=="/pi")');
+  const sent=await commands();
+  const set=(selector,value,event='input')=>page.evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');e.value='+JSON.stringify(value)+';e.dispatchEvent(new Event('+JSON.stringify(event)+'))})()');
+  const choose=value=>set('.tab-move select',value,'change');
+  const checked=()=>page.evaluate('[...document.querySelectorAll(".pick input:checked")].map(i=>i.value)');
+  await page.click('Выбрать элементы');
+  await page.click('Выбрать видимые');
+  assert.deepEqual(await checked(),['a']);
+  await chooseTab(page,'Зал');
+  await page.shows('вне списка 1');
+  await set('.local-config input[type=search]','hidden');
+  await page.click('Выбрать видимые');
+  assert.deepEqual(await checked(),['hidden']);
+  await page.click('Сбросить фильтры');
+  assert.deepEqual((await checked()).sort(),['a','hidden']);
+  await page.click('Перенести на вкладку');
+  assert.ok(await page.evaluate('document.querySelector(".tab-move .primary").disabled'));
+  await choose('Зал');
+  await page.shows('Уже на этой вкладке · 1');
+  await page.evaluate('document.querySelector(".tab-move .actions button").click()');
+  await page.until('!document.querySelector(".tab-move")','cancel move');
+  assert.deepEqual(await savedOrder(),before);
+  assert.deepEqual((await checked()).sort(),['a','hidden']);
+  await page.click('Перенести на вкладку');
+  await page.evaluate('(()=>{const select=document.querySelector(".tab-move select");select.selectedIndex=1;select.dispatchEvent(new Event("change"))})()');
+  await set('.tab-move input','Балкон');
+  await page.shows('Вкладка с таким названием уже есть.');
+  await set('.tab-move input','Двор');
+  await page.shows('Будут перенесены · 2');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".tab-move[open],.tab-move ul,.local-config")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('Предпросмотр панели');
+  const titles=()=>page.evaluate('[...document.querySelectorAll(".tab-move dialog[open] .panel h2")].map(n=>n.innerText)');
+  assert.deepEqual(await titles(),['Зал','Двор']);
+  await page.click('Исходная панель');
+  assert.deepEqual(await titles(),['Зал','Балкон']);
+  await page.click('Закрыть');
+  assert.deepEqual(await savedOrder(),before);
+  await page.click('Применить в браузере');
+  await page.shows('Вкладка · Двор');
+  await page.shows('Элементы · 2 из 3');
+  assert.deepEqual((await savedOrder()).ids,before.ids);
+  assert.equal((await savedOrder()).fields.find(f=>f.id==='a').descr,'Датчик <1>');
+  await page.click('Выбрать элементы');
+  await page.click('Выбрать видимые');
+  await page.click('Перенести на вкладку');
+  await choose('Двор');
+  await page.shows('Все выбранные элементы уже на этой вкладке.');
+  await choose('Зал');
+  await page.click('Применить в браузере');
+  await page.shows('Вкладка · Зал');
+  await page.shows('Элементы · 3 из 3');
+  await page.click('Панель');
+  await page.until('document.querySelectorAll(".dashboard-grid .widget strong").length===2','merged widgets');
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".dashboard-grid .widget strong")].map(n=>n.innerText.trim()).sort()'),['23','44']);
+  assert.deepEqual(await commands(),sent);
+  await page.click('Конфигуратор');
+  await page.shows('Вкладка · Зал');
+  await page.shows('Элементы · 3 из 3');
+  console.log('LAN multi-select passed: filters, tab switch, preview, cancel, new and existing target, bindings and reload');
+}
+
 async function checkCaptionDraft(page){
   const setField=(name,value)=>page.evaluate(`(()=>{
     const el=document.querySelector('.captions input[aria-label="'+${JSON.stringify(name)}+' a"]');
@@ -649,6 +715,7 @@ async function checkCaptionDraft(page){
   await page.evaluate('document.querySelector(".order-draft .heading button").click()');
   await page.until('!document.querySelector(".order-draft")','cancel tab edit');
   await page.shows('Вкладка · Балкон');
+  await checkTabMove(page,savedOrder);
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');
   await page.click('Вернуть вид ESP');

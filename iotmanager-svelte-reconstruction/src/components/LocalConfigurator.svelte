@@ -4,7 +4,7 @@
  import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
- import LocalTabRename from './LocalTabRename.svelte';
+ import LocalTabEdit from './LocalTabEdit.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
@@ -24,12 +24,25 @@
  }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
- let fields=new Map(),renaming=false;
- function renamed(plan,name){
+ let fields=new Map(),editingTab=false,members=null;
+ $: marked=members?rows.filter(row=>members.has(row.id)).length:0;
+ function mark(group,checked){
+  const next=new Set(members);
+  for(const row of group){
+   if(checked)next.add(row.id);
+   else next.delete(row.id);
+  }
+  members=next;
+ }
+ function tabApplied(plan,name){
+  if(members){
+   resetFilters();
+   members=null;
+  }
   fields=plan.overrides;
   pageOrder=plan.pages;
   selected=name;
-  renaming=false;
+  editingTab=false;
   error='';
  }
  $: shown=(snapshot?.rows??[]).map(row=>displayRow(row,fields));
@@ -103,7 +116,7 @@
    <div class="tools summary" tabindex="-1" role="group" aria-label="Элементы контроллера" bind:this={tools}>
     <bdi>{snapshot.id}</bdi>
     <span role="status">Элементы · {rows.length} из {snapshot.rows.length}</span>
-    <button aria-label="Обновить конфигурацию" on:click={()=>load()}>Обновить<span class="full">{' '}конфигурацию</span></button>
+    <button disabled={!!members} aria-label="Обновить конфигурацию" on:click={()=>load()}>Обновить<span class="full">{' '}конфигурацию</span></button>
    </div>
    <div class="tools filters">
     <input type="search" aria-label="Поиск элементов" placeholder="ID, название, модуль, вкладка" bind:value={query}/>
@@ -115,17 +128,31 @@
     {#if selected}<span>Вкладка · <bdi>{selected}</bdi></span>{/if}
     {#if selected||term||visibility!=='all'}<button on:click={resetFilters}>Сбросить фильтры</button>{/if}
    </div>
-   <div class="tools">
+   {#if members}
+    <div class="tools selection">
+     <span role="status">Выбрано · {members.size}{#if members.size>marked} · вне списка {members.size-marked}{/if}</span>
+     <button disabled={!rows.length} on:click={()=>mark(rows,marked!==rows.length)}>{rows.length&&marked===rows.length?'Снять видимые':'Выбрать видимые'}</button>
+     <button disabled={!members.size} on:click={()=>members=new Set()}>Снять все</button>
+     <button on:click={()=>members=null}>Отменить выбор</button>
+     <button class="primary" disabled={!members.size} aria-haspopup="dialog" on:click={()=>editingTab=true}>Перенести на вкладку</button>
+    </div>
+   {/if}
+   <div class="tools" hidden={!!members}>
     {#if snapshot.rows.length}
+     <button on:click={()=>members=new Set()}>Выбрать элементы</button>
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
-    {#if selected}<button aria-haspopup="dialog" on:click={()=>renaming=true}>Переименовать вкладку</button>{/if}
+    {#if selected}<button aria-haspopup="dialog" on:click={()=>editingTab=true}>Переименовать вкладку</button>{/if}
     {#if fields.size||pageOrder.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
    </div>
+   {#if members}
+    <p class="hint">Выбор сохраняется при поиске и переключении вкладок. Перед переносом проверьте весь список.</p>
+   {:else}
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
-   {#if renaming}
-    <LocalTabRename {selected} {snapshot} {layout} {storageKey} {order} {pageOrder} {fields} onClose={()=>renaming=false} onApply={renamed}/>
+   {/if}
+   {#if editingTab}
+    <LocalTabEdit {members} {pages} {selected} {snapshot} {layout} {storageKey} {order} {pageOrder} {fields} onClose={()=>editingTab=false} onApply={tabApplied}/>
    {/if}
    {#if draftOpen}
     <LocalOrderDraft {selected} {pageOrder} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
@@ -134,8 +161,15 @@
     <div class="head" aria-hidden="true"><span>Элемент</span><span>Модуль</span><span>Вкладка</span><span>Виджет</span><span>Порядок</span></div>
     <ul>
      {#each rows as row (row.id)}
-      <li>
-       <div><strong>{row.label||row.id}</strong>{#if row.label}<small>{row.id}</small>{/if}</div>
+      <li class:marked={members?.has(row.id)}>
+       {#if members}
+        <label class="pick">
+         <input type="checkbox" value={row.id} checked={members.has(row.id)} on:change={e=>mark([row],e.currentTarget.checked)}/>
+         <span><strong>{row.label||row.id}</strong>{#if row.label}<small>{row.id}</small>{/if}</span>
+        </label>
+       {:else}
+        <div><strong>{row.label||row.id}</strong>{#if row.label}<small>{row.id}</small>{/if}</div>
+       {/if}
        <div data-title="Модуль">{row.subtype||'—'}</div>
        <div data-title="Вкладка">{row.page||'—'}</div>
        <div data-title="Виджет">{row.widget||'Без виджета'}{#if row.widget&&row.renderer&&row.renderer!==row.widget}<small>{row.renderer}</small>{/if}</div>
@@ -154,6 +188,12 @@
  form,.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
  form{align-items:end}
  label{display:grid;gap:4px;min-width:0}
+ .tools[hidden]{display:none}
+ .selection{background:#eef6f6;border-radius:6px;padding:8px}
+ .selection span{font-weight:600;color:#24535d;margin-right:auto}
+ .marked{background:#ecf8f4}
+ label.pick{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+ .pick input{width:21px;height:21px;min-height:0;flex:none;margin:0;accent-color:#116964}
  .summary{scroll-margin-top:108px}
  .summary button{margin-left:auto}
  .filters{margin:8px 0}

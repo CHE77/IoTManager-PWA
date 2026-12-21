@@ -27,7 +27,35 @@ export function orderSource(snapshot,layout){
   }
  }
  if(widgets.length!==layout.length||rows.some(row=>Boolean(row.widget)!==topics.has(row.id)))mismatch();
- return {rows,original:previewPanel(rows,widgets)};
+ return {rows,widgetIds:views.map(view=>view.id),original:previewPanel(rows,widgets)};
+}
+
+function tabNameIssue(next){
+ if(!next)return 'Введите название вкладки.';
+ if(!validCaption(next))return 'Проверьте длину, пробелы по краям и специальные символы.';
+ if(next==='Все вкладки'||next==='Без вкладки')return 'Это название используется в меню.';
+ return '';
+}
+
+export function planTabMove(source,fields,pageOrder,members,target,create=false){
+ const shown=source.rows.map(row=>displayRow(row,fields));
+ const names=orderedPages(shown.map(displayTab),pageOrder);
+ const selected=shown.filter(row=>members.has(row.id));
+ const reject=issue=>({affected:selected,issue});
+ if(!selected.length||selected.length!==members.size)return reject('Проверьте выбранные элементы.');
+ if(create){
+  const issue=tabNameIssue(target);
+  if(issue)return reject(issue);
+  if(names.includes(target))return reject('Вкладка с таким названием уже есть.');
+ }else{
+  if(!target)return reject('');
+  if(!names.includes(target))return reject('Вкладка больше не существует.');
+  if(target!=='Без вкладки'&&tabNameIssue(target))return reject('Выберите другое название вкладки.');
+ }
+ const affected=selected.filter(row=>displayTab(row)!==target);
+ if(!affected.length)return reject('Все выбранные элементы уже на этой вкладке.');
+ const pages=create?[...new Set([...pageOrder.filter(p=>p!==target),...names,target])]:pageOrder;
+ return assignPage(source,fields,affected,target==='Без вкладки'?'':target,pages);
 }
 
 export function planTabRename(source,fields,pageOrder,selected,next){
@@ -37,19 +65,25 @@ export function planTabRename(source,fields,pageOrder,selected,next){
  const position=names.indexOf(selected)+1;
  const reject=issue=>({affected,position,issue});
  if(!position)return reject('Вкладка больше не существует.');
- if(!next)return reject('Введите название вкладки.');
  if(next===selected)return reject('');
- if(!validCaption(next))return reject('Проверьте длину, пробелы по краям и специальные символы.');
- if(next==='Все вкладки'||next==='Без вкладки')return reject('Это название используется в меню.');
+ const issue=tabNameIssue(next);
+ if(issue)return reject(issue);
  if(names.includes(next))return reject('Вкладка с таким названием уже есть.');
  // Materialize default positions too. Retain slots for temporarily absent
  // tabs, except a stale slot with the requested new name.
  const pages=[...new Set([...pageOrder.filter(name=>name!==next),...names])]
   .map(name=>name===selected?next:name);
+ return {...assignPage(source,fields,affected,next,pages),position};
+}
+
+// Change only page patches. The global item order is shared with the dashboard.
+function assignPage(source,fields,affected,next,pages){
+ const reject=issue=>({affected,issue});
  if(!validOrder(pages))return reject('Не удалось сохранить позиции вкладок.');
+ const ids=new Set(affected.map(row=>row.id));
  const overrides=new Map(fields);
- for(const [index,row] of source.rows.entries()){
-  if(displayTab(shown[index])!==selected)continue;
+ for(const row of source.rows){
+  if(!ids.has(row.id))continue;
   const saved=fields.get(row.id);
   const patch=saved?.widget===row.widget?{...saved}:{widget:row.widget};
   if(row.page===next)delete patch.page;
@@ -58,7 +92,7 @@ export function planTabRename(source,fields,pageOrder,selected,next){
   else overrides.set(row.id,patch);
  }
  if(!validOrder([...overrides.keys()]))return reject('Превышен лимит настроек элементов.');
- return {affected,position,pages,overrides};
+ return {affected,pages,overrides};
 }
 
 function weight(input){
@@ -106,7 +140,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
  return {...result,ids:sorted.map(row=>row.id)};
 }
 
-export function orderPreview({original,rows},review,pageOrder=[]){
+export function orderPreview({original,rows,widgetIds},review,pageOrder=[]){
  if(!review.ids)throw Error('Исправьте значения порядка.');
  const types=new Map(rows.map(row=>[row.id,row.widget]));
  const pages=new Map();
@@ -120,9 +154,12 @@ export function orderPreview({original,rows},review,pageOrder=[]){
    pages.get(name).push({...row,widget});
   }
  }
+ // Grouping by tab loses the interleaving of weights. Restore it before merging
+ // tabs, including IDs absent from a saved sort.
+ const ids=ordered(widgetIds,review.ids,id=>id);
  return {original,draft:{
   count:original.count,
-  pages:orderedPages(pages.keys(),pageOrder).map(name=>({name,rows:ordered(pages.get(name),review.ids)})),
+  pages:orderedPages(pages.keys(),pageOrder).map(name=>({name,rows:ordered(pages.get(name),ids)})),
   hidden:ordered(original.hidden,review.ids,id=>id)
  }};
 }

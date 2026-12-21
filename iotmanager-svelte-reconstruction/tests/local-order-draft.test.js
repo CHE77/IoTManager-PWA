@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {displayLayout,displayRow,readPageOrder,readPresentation,saveDisplayOrder,savePageOrder} from '../src/lib/displayOrder.js';
 import {localRows} from '../src/lib/localConfig.js';
-import {orderSource,orderPreview,planTabRename,reviewOrder} from '../src/lib/localOrderDraft.js';
+import {orderSource,orderPreview,planTabMove,planTabRename,reviewOrder} from '../src/lib/localOrderDraft.js';
 
 function fixture(){
  const root='/local/test';
@@ -216,4 +216,43 @@ test('renamed tab positions and item patches commit together and survive indepen
  savePageOrder('key',[]);
  assert.deepEqual(readPageOrder('key'),[]);
  assert.deepEqual(readPresentation('key').fields,fields);
+});
+
+test('multi-tab move respects weights, browser order, chart dates and existing aliases',()=>{
+ const {snapshot,layout}=fixture();
+ const source=orderSource(snapshot,layout);
+ const fields=new Map([['graph',{widget:'trend',descr:'Тренд'}],['aux',{widget:'',page:'Дом'}]]);
+ const members=new Set(['graph','aux','switch','value']);
+ const pages=['Сад','Прежняя','Дом'];
+ const plan=planTabMove(source,fields,pages,members,'Сад');
+ assert.deepEqual(plan.affected.map(row=>row.id),['aux','value','graph']);
+ assert.deepEqual(plan.pages,pages);
+ assert.equal(plan.overrides.has('switch'),false);
+ assert.deepEqual(plan.overrides.get('graph'),{widget:'trend',descr:'Тренд',page:'Сад'});
+ assert.deepEqual(plan.overrides.get('aux'),{widget:'',page:'Сад'});
+ const preview=ids=>orderPreview(source,{ids,overrides:plan.overrides},plan.pages).draft.pages;
+ assert.deepEqual(preview([]).map(p=>p.name),['Сад']);
+ assert.deepEqual(preview([])[0].rows.map(r=>r.widget.topic),['value','switch','graph','graph-date']);
+ assert.deepEqual(preview(['graph'])[0].rows.map(r=>r.widget.topic),['graph','graph-date','value','switch']);
+ assert.ok(displayLayout(layout,plan.overrides).every(w=>w.page==='Сад'));
+ assert.equal(fields.get('aux').page,'Дом');
+ assert.equal(layout[0].page,'Дом');
+ assert.deepEqual(planTabMove(source,plan.overrides,pages,new Set(['graph','value']),'Дом',true).overrides.get('graph'),{widget:'trend',descr:'Тренд'});
+});
+
+test('moving to a new tab appends it, rejects stale selection and preserves unrelated fields',()=>{
+ const {snapshot,layout}=fixture();
+ const source=orderSource(snapshot,layout);
+ const fields=new Map([['switch',{widget:'relay',descr:'Свет 2'}]]);
+ const move=(target,create=false,ids=['graph','aux'])=>planTabMove(source,fields,['Сад','Прошлая'],new Set(ids),target,create);
+ const plan=move('Балкон',true);
+ assert.deepEqual(plan.pages,['Сад','Прошлая','Без вкладки','Дом','Балкон']);
+ assert.deepEqual(plan.overrides.get('switch'),fields.get('switch'));
+ assert.equal(plan.overrides.get('value'),undefined);
+ assert.equal(move('Без вкладки').overrides.get('graph').page,'');
+ assert.equal(move('Без вкладки').overrides.has('aux'),false);
+ for(const name of ['','Дом',' Сад','Все вкладки','Без вкладки','я'.repeat(49)])assert.equal(move(name,true).overrides,undefined);
+ for(const error of [move('Прошлая'),move(null),move('Сад',false,[]),move('Сад',false,['graph','missing']),move('Дом',false,['graph'])]){
+  assert.equal(error.overrides,undefined);
+ }
 });
