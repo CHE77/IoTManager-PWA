@@ -16,7 +16,30 @@ class ExprAST {
     virtual bool isTopLevel() const { return false; }
 };
 
+#ifndef IOTM_LOCAL_SCENARIO_J2
+#define IOTM_LOCAL_SCENARIO_J2 0
+#endif
+#if IOTM_LOCAL_SCENARIO_J2
+namespace iotm_rpc { namespace scenario {
+class Activation;
+struct CandidateInput {
+    virtual int nextByte() = 0;
+};
+}}
+#endif
+
 class IoTScenario {
+#if IOTM_LOCAL_SCENARIO_J2
+    friend class iotm_rpc::scenario::Activation;
+    iotm_rpc::scenario::CandidateInput* _input = nullptr;
+    bool _updating = false;
+    unsigned _tokens = 0;
+    bool checking() const { return _input != nullptr; }
+#else
+    static bool checking() { return false; }
+#endif
+    void parseRules();
+    void reloadPending();
     String IdentifierStr;     
     uint32_t IdentifierHash;  
     String NumStr = "";       
@@ -65,6 +88,8 @@ class IoTScenario {
     void exec(const String &eventIdName);
     void exec(uint32_t eventHash);
 
+    IoTScenario(const IoTScenario&) = delete;
+    IoTScenario& operator=(const IoTScenario&) = delete;
     IoTScenario();
     ~IoTScenario();
 };

@@ -24,6 +24,7 @@ class LittleFs {
     }
 
 public:
+    using Hasher=Hash;
     explicit LittleFs(lfs_t* mounted):fs(mounted) {}
     class Reader {
         lfs_t* fs;
@@ -33,6 +34,7 @@ public:
         Reader(lfs_t* mounted, Path p):fs(mounted) {
             open=fs && !lfs_file_open(fs,&file,path(p),LFS_O_RDONLY);
         }
+        Reader(LittleFs& store, Path p):Reader(store.fs,p) {}
         Reader(const Reader&)=delete;
         Reader& operator=(const Reader&)=delete;
         ~Reader() { if (open) close(); }

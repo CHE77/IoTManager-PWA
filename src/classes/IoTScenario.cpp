@@ -88,8 +88,8 @@ static const BinOpEntry BinopPrecedence[] = {
 
 ExprAST::~ExprAST() {}
 IoTValue *ExprAST::exec() { return nullptr; }
-int ExprAST::setValue(IoTValue *val, bool generateEvent) { return 0; }  
-bool ExprAST::hasEventIdName(uint32_t eventHash) { return false; }      
+int ExprAST::setValue(IoTValue *, bool) { return 0; }
+bool ExprAST::hasEventIdName(uint32_t) { return false; }
 
 static bool isTruthy(IoTValue *val) {
     return val->isDecimal ? val->valD != 0 : val->valS != "";
@@ -530,6 +530,7 @@ uint32_t *IDHashes = nullptr;
 uint16_t IDCount = 0;
 IfExprAST *ParentIf = nullptr;
 bool InElseBranch = false;
+bool root = false;
 public:
 IfExprAST(ExprAST *cond, ExprAST *then, ExprAST *_else, const std::vector<uint32_t> *hashes, IfExprAST *parent = nullptr, bool inElse = false)
 : Cond(cond), Then(then), Else(_else), ParentIf(parent), InElseBranch(inElse) {
@@ -543,7 +544,9 @@ SerialPrint("E", F("Scenario"), F("Out of memory"));
 }
 }
 bool isIfExpr() const override { return true; }
-bool isTopLevel() const override { return ParentIf == nullptr; }
+bool isTopLevel() const override { return root; }
+void markRoot() { root = true; }
+bool hasHashes(size_t n) const { return IDCount == n; }
 void setThen(ExprAST *then) { Then = then; }
 void setElse(ExprAST *_else) { Else = _else; }
 bool hasEventIdName(uint32_t eventHash) override {
@@ -604,6 +607,13 @@ return lastExecValue;
 ~BracketsExprAST() { deleteAll(BracketsList); }
 };
 int IoTScenario::getLastChar() {
+#if IOTM_LOCAL_SCENARIO_J2
+if (_input) {
+    LastChar = _input->nextByte();
+    if (LastChar == '\n') curLine++;
+    return LastChar;
+}
+#endif
 if (file && file.available()) {
 LastChar = file.read();
 if (LastChar == 10) curLine++;
@@ -612,12 +622,18 @@ return LastChar;
 return EOF;
 }
 int IoTScenario::gettok() {
-while (isspace(LastChar) || LastChar == ';')
-LastChar = getLastChar();
+// Skip consecutive comments without growing the parser stack.
+for (;;) {
+    while (isspace(LastChar) || LastChar == ';') LastChar = getLastChar();
+    if (LastChar != '#') break;
+    do LastChar = getLastChar();
+    while (LastChar != EOF && LastChar != '\n' && LastChar != '\r');
+}
 if (isalpha(LastChar) || LastChar == '_') {
 IdentifierStr = String((char)LastChar);
 while (isalnum((LastChar = getLastChar())) || LastChar == '_') {
 IdentifierStr += (char)LastChar;
+if (checking() && IdentifierStr.length() > 64) { _parseError = true; return tok_eof; }
 }
 if (IdentifierStr == "if") return tok_if;
 if (IdentifierStr == "then") return tok_then;
@@ -627,21 +643,22 @@ return tok_identifier;
 }
 if (isdigit(LastChar)) {
 NumStr = "";
+bool dot = false;
 do {
+if (checking()) {
+    if (NumStr.length() >= 32 || (LastChar == '.' && dot)) { _parseError = true; return tok_eof; }
+    if (LastChar == '.') dot = true;
+}
 NumStr += (char)LastChar;
 LastChar = getLastChar();
 } while (isdigit(LastChar) || LastChar == '.');
 return tok_number;
 }
-if (LastChar == '#') {
-do LastChar = getLastChar();
-while (LastChar != EOF && LastChar != '\n' && LastChar != '\r');
-if (LastChar != EOF) return gettok();
-}
 if (LastChar == '"') {
 IdentifierStr = "";
 LastChar = getLastChar();
 while (LastChar != '"' && LastChar != EOF) {
+if (checking() && IdentifierStr.length() >= 512) { _parseError = true; return tok_eof; }
 if (LastChar == '\\') {
 LastChar = getLastChar();
 if (LastChar == '"') IdentifierStr += '"';
@@ -652,6 +669,7 @@ IdentifierStr += (char)LastChar;
 }
 LastChar = getLastChar();
 }
+if (LastChar == EOF && checking()) _parseError = true;
 LastChar = getLastChar();
 return tok_string;
 }
@@ -682,6 +700,16 @@ return twoCharOps[i].tok;
 return ThisChar;
 }
 int IoTScenario::getNextToken() {
+#if IOTM_LOCAL_SCENARIO_J2
+if (_input && (++_tokens > 256
+#ifdef ESP8266
+    || ESP.getFreeContStack() < 1024 || ESP.getFreeHeap() < 6144 || ESP.getMaxFreeBlockSize() < 1024
+#endif
+)) {
+    _parseError = true;
+    return CurTok = tok_eof;
+}
+#endif
 return CurTok = gettok();
 }
 int IoTScenario::GetTokPrecedence() {
@@ -691,7 +719,7 @@ if (BinopPrecedence[i].op == CurTok) return BinopPrecedence[i].prec;
 return -1;
 }
 ExprAST *IoTScenario::Error(const String &Str) {
-Serial.printf("Scenario error in line %d: %s\n", curLine, Str.c_str());
+if (!checking()) Serial.printf("Scenario error in line %d: %s\n", curLine, Str.c_str());
 _parseError = true;
 return nullptr;
 }
@@ -703,8 +731,10 @@ String Cmd = "";
 getNextToken();
 if (CurTok == '.') {
 getNextToken();
+if (checking() && CurTok != tok_identifier) return Error(F("Expected command"));
 Cmd = IdentifierStr;
 getNextToken();
+if (checking() && CurTok != '(') return Error(F("Expected '('"));
 }
 if (CurTok != '(') {
 ExprAST *Var = new VariableExprAST(IdHash);
@@ -809,6 +839,10 @@ if (!node) {
 delete Cond;
 return Error(F("Out of memory"));
 }
+if (!node->hasHashes(localHashes.size())) {
+    delete node;
+    return Error(F("Incomplete event index"));
+}
 _currentParentIf = node;
 _currentParentInElse = false;
 ExprAST *Then = ParseExpression(false);
@@ -838,9 +872,17 @@ addIfNode(node);
 return node;
 }
 ExprAST *IoTScenario::ParsePrimary(bool callFromCondition) {
+#if IOTM_LOCAL_SCENARIO_J2
+struct Depth {
+    int& depth;
+    explicit Depth(int& d) : depth(d) { ++depth; }
+    ~Depth() { --depth; }
+} guard(_ifDepth);
+if (checking() && _ifDepth > 8) return Error(F("Nesting limit"));
+#endif
 switch (CurTok) {
 default:
-Serial.println(CurTok);
+if (!checking()) Serial.println(CurTok);
 return Error(F("unknown token when expecting an expression"));
 case tok_identifier: {
 if (callFromCondition) {
@@ -919,8 +961,42 @@ delete _ifs[i];
 }
 _ifs.clear();
 }
+void IoTScenario::parseRules() {
+    LastChar = ' ';
+    curLine = 1;
+    getNextToken();
+    while (CurTok != tok_eof && !_parseError) {
+        if (CurTok != tok_if) {
+            if (checking()) {
+                _parseError = true;
+                break;
+            }
+            getNextToken();
+            continue;
+        }
+        _ifDepth = 0;
+        _condHashes.clear();
+        const size_t mark = _ifs.size();
+        ExprAST* rule = ParseIfExpr();
+        if (!rule) {
+            // ParseIfExpr owns the temporary tree. An error can delete
+            // descendants already entered in this non-owning dispatch index.
+            _ifs.resize(mark);
+            _parseError = true;
+            break;
+        }
+        // A nested if in a condition can also have a null ParentIf.
+        // Only the expression returned directly to this loop owns its tree.
+        static_cast<IfExprAST*>(rule)->markRoot();
+    }
+}
+
 void IoTScenario::loadScenario(const String &fileName) {
-if (_execDepth > 0) {
+if (_execDepth > 0
+#if IOTM_LOCAL_SCENARIO_J2
+    || _updating
+#endif
+) {
 _pendingFileName = fileName;
 return;
 }
@@ -935,19 +1011,7 @@ if (!file) {
 Error(F("Open file scenario error"));
 return;
 }
-LastChar = ' ';
-curLine = 1;
-getNextToken();
-while (CurTok != tok_eof && !_parseError) {
-if (CurTok == tok_if) {
-_ifDepth = 0;
-_condHashes.clear();
-ExprAST *tmpAST = ParseIfExpr();
-if (!tmpAST && !_parseError)
-getNextToken();
-} else
-getNextToken();
-}
+parseRules();
 file.close();
 std::vector<uint32_t>().swap(_condHashes);
 _ifs.shrink_to_fit();
@@ -972,6 +1036,12 @@ if (isIotScenException) break;
 }
 isIotScenException = false;
 _execDepth--;
+reloadPending();
+}
+void IoTScenario::reloadPending() {
+#if IOTM_LOCAL_SCENARIO_J2
+if (_updating) return;
+#endif
 if (_execDepth == 0 && _pendingFileName != "") {
 String fileName = _pendingFileName;
 _pendingFileName = "";

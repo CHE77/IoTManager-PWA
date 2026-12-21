@@ -18,13 +18,13 @@ CPP = (
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
     'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
     'rpc_settings_channel', 'rpc_settings_selftest', 'rpc_rename_lab', 'rpc_config_manifest', 'rpc_catalog',
-    'rpc_bindings', 'local_scenario_littlefs',
+    'rpc_bindings', 'local_scenario_littlefs', 'local_scenario_activation',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
                'rpc_mqtt_delivery', 'rpc_settings_protocol', 'rpc_settings_channel',
                'rpc_settings_selftest', 'rpc_rename_lab', 'rpc_config_manifest', 'rpc_catalog', 'rpc_bindings')
-LITTLEFS = ('local_settings_littlefs', 'local_scenario_littlefs')
+LITTLEFS = ('local_settings_littlefs', 'local_scenario_littlefs', 'local_scenario_activation')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
           *LITTLEFS, *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
@@ -98,7 +98,10 @@ def main():
                     recovery = '-DIOTM_RPC_LOCAL_SETTINGS_RECOVERY=1'
                     proof = '-DIOTM_RPC_KEY_PROOF=1'
                     diagnostic = '-DIOTM_RPC_SETTINGS_SELFTEST=1'
-                    if name == 'local_settings_mode_policy':
+                    if name == 'local_scenario_activation':
+                        fake = '-I' + str(source / 'scenario_fakes')
+                        variants = (('legacy', [fake]), ('j2', [fake, '-DIOTM_LOCAL_SCENARIO_J2=1']))
+                    elif name == 'local_settings_mode_policy':
                         reviewed = [opt_in, recovery, proof, diagnostic]
                         variants = (('default', []), ('transaction', [opt_in]),
                                     ('recovery', [opt_in, recovery]), ('selftest', reviewed))

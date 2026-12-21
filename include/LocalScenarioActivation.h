@@ -1,0 +1,114 @@
+#pragma once
+#include "LocalScenarioTransaction.h"
+#include "classes/IoTScenario.h"
+#include <memory>
+#include <new>
+
+#if IOTM_LOCAL_SCENARIO_J2
+namespace iotm_rpc { namespace scenario {
+
+// Read the fixed J1 stage once. Hash the bytes actually supplied to the
+// firmware lexer, including the optional UTF-8 BOM. Never treat I/O as EOF.
+template<class Store>
+class StagedInput final : public CandidateInput {
+    typename Store::Reader reader;
+    typename Store::Hasher hash;
+    uint8_t buffer[chunk];
+    size_t left=0, pos=0, count=0;
+    bool ok=false;
+    uint8_t continuation=0, low=0x80, high=0xbf;
+    bool validByte(uint8_t c) {
+        if (continuation) {
+            if (c<low || c>high) return false;
+            low=0x80; high=0xbf;
+            --continuation;
+            return true;
+        }
+        if (c<0x80) return c!=0;
+        if (c<0xc2 || c>0xf4) return false;
+        continuation=c<0xe0 ? 1 : c<0xf0 ? 2 : 3;
+        if (c==0xe0) low=0xa0;
+        if (c==0xed) high=0x9f;
+        if (c==0xf0) low=0x90;
+        if (c==0xf4) high=0x8f;
+        return true;
+    }
+public:
+    explicit StagedInput(Store& disk):reader(disk,Path::Next) {
+        ok=disk.stat(Path::Next,left)==Read::Present && left<=8192 && reader.size(left);
+    }
+    int nextByte() override {
+        if (!ok) return -1;
+        if (pos==count) {
+            if (!left) return -1;
+            const bool first=!count;
+            count=left<chunk ? left : chunk;
+            if (!reader.read(buffer,count) || !hash.update(buffer,count)) {
+                ok=false;
+                return -1;
+            }
+            left-=count;
+            pos=first && count>=3 && !memcmp(buffer,"\xef\xbb\xbf",3) ? 3 : 0;
+            if (pos==count) return -1;
+        }
+        const uint8_t c=buffer[pos++];
+        if (!validByte(c)) { ok=false; return -1; }
+        return c;
+    }
+    bool complete(const Digest& target) {
+        Digest actual;
+        return ok && !continuation && !left && pos==count && reader.close() &&
+               hash.finish(actual) && actual==target;
+    }
+};
+
+// Single synchronous owner. The caller still supplies permission, binding
+// and resource checks, and excludes other storage writers for the full call.
+class Activation {
+    template<class Store, class Source, class Check>
+    static Result update(IoTScenario& active, Transaction& tx, Store& disk,
+                         const Revision& expected, const Digest& target,
+                         Source* input, size_t n, Check& approved) {
+        if (active._execDepth || active._updating || active._pendingFileName.length() ||
+            active.file || !tx.available()) return Result::Blocked;
+        std::unique_ptr<IoTScenario> candidate(new (std::nothrow) IoTScenario);
+        if (!candidate) return Result::Blocked;
+        active._updating=true;
+        auto validate=[&](const Revision& next) {
+            std::unique_ptr<StagedInput<Store>> stream(new (std::nothrow) StagedInput<Store>(disk));
+            if (!stream) return false;
+            candidate->_input=stream.get();
+            candidate->parseRules();
+            candidate->_input=nullptr;
+            if (candidate->_parseError || !stream->complete(next.scenario)) return false;
+            stream.reset();
+            return approved(next) && !active._execDepth && !active._pendingFileName.length();
+        };
+        const Result result=input ? tx.save(disk,expected,target,*input,n,validate)
+                                  : tx.restore(disk,expected,target,validate);
+        // Swapping the index cannot allocate. Candidate now owns the old roots.
+        // A rejected, uncertain or unchanged write never replaces the live tree.
+        if (result==Result::Stored) active._ifs.swap(candidate->_ifs);
+        candidate.reset();
+        active._updating=false;
+        active.reloadPending();
+        return result;
+    }
+
+public:
+    template<class Store, class Source, class Check>
+    static Result save(IoTScenario& active, Transaction& tx, Store& disk,
+                       const Revision& expected, const Digest& target,
+                       Source& input, size_t n, Check& approved) {
+        return update(active,tx,disk,expected,target,&input,n,approved);
+    }
+
+    template<class Store, class Check>
+    static Result restore(IoTScenario& active, Transaction& tx, Store& disk,
+                          const Revision& expected, const Digest& target, Check& approved) {
+        return update(active,tx,disk,expected,target,
+                      static_cast<typename Store::Reader*>(nullptr),0,approved);
+    }
+};
+}}  // namespace iotm_rpc::scenario
+#endif
