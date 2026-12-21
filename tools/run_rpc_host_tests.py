@@ -18,7 +18,7 @@ CPP = (
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
     'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
     'rpc_settings_channel', 'rpc_settings_selftest', 'rpc_rename_lab', 'rpc_config_manifest', 'rpc_catalog',
-    'rpc_bindings', 'local_scenario_littlefs', 'local_scenario_activation',
+    'rpc_bindings', 'local_scenario_littlefs', 'local_scenario_activation', 'local_scenario_mode',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
@@ -101,6 +101,20 @@ def main():
                     if name == 'local_scenario_activation':
                         fake = '-I' + str(source / 'scenario_fakes')
                         variants = (('legacy', [fake]), ('j2', [fake, '-DIOTM_LOCAL_SCENARIO_J2=1']))
+                    elif name == 'local_scenario_mode':
+                        j4 = ['-DIOTM_LOCAL_SCENARIO_J4=1', '-DIOTM_LOCAL_SCENARIO_J2=1',
+                              '-DESP8266=1', '-Desp8266_4mb=1', opt_in, recovery]
+                        variants = (('default', []), ('j4', j4))
+                        invalid = [j4[:i] + j4[i+1:] for i in (1, 2, 3, 5)]
+                        invalid += [[*j4, '-DIOTM_RPC_LOCAL_ENROLLMENT=1'],
+                                    [*j4, '-DIOTM_RPC_STORAGE_FIXTURE=1'],
+                                    ['-DIOTM_LOCAL_SCENARIO_J4=2']]
+                        for options in invalid:
+                            cmd = [os.environ.get('CXX', 'g++'), *flags, *options, '-fsyntax-only',
+                                   str(source / (name + '_test.cpp'))]
+                            rejected = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                            if not rejected.returncode or 'scenario j4' not in rejected.stderr.lower():
+                                raise subprocess.SubprocessError('scenario J4 guard not enforced')
                     elif name == 'local_settings_mode_policy':
                         reviewed = [opt_in, recovery, proof, diagnostic]
                         variants = (('default', []), ('transaction', [opt_in]),

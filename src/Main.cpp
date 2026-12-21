@@ -3,6 +3,12 @@
 #include "RpcStorageDiagnostic.h"
 #include "RpcLocalEnrollment.h"
 #include "RpcSettingsBackend.h"
+#include "LocalScenarioMode.h"
+#if IOTM_LOCAL_SCENARIO_J4
+#include "LocalSettingsLittleFs.h"
+#include "LocalScenarioLittleFs.h"
+#include "LocalScenarioCoordinator.h"
+#endif
 #ifndef IOTM_RPC_CRYPTO_SELFTEST
 #define IOTM_RPC_CRYPTO_SELFTEST 0
 #endif
@@ -181,6 +187,15 @@ void setup() {
 #elif IOTM_RPC_LOCAL_SETTINGS_TRANSACTION == 1
     iotm_rpc::inspectLocalSettingsRecoveryAtBoot(settingsFsMounted);
 #endif
+#if IOTM_LOCAL_SCENARIO_J4
+    // E2 has already checked the non-formatting mount. Share that mount.
+    using ScenarioDisk = iotm_rpc::scenario::LittleFs<iotm_rpc::scenario::ScenarioSha256>;
+    static ScenarioDisk scenarioDisk(iotm_rpc::local_fs::LittleFsAccess::mounted());
+    static iotm_rpc::scenario::Coordinator<ScenarioDisk> scenarios(scenarioDisk,iotScen);
+    const auto inspected = scenarios.inspect();
+    if (inspected == iotm_rpc::scenario::Boot::Aborted)
+        Serial.println(F("Local scenario J4: discarded interrupted stage"));
+#endif
     // синхронизация глобальных переменных с flash
     globalVarsSync();
 
@@ -239,7 +254,15 @@ void setup() {
     initErrorMarker(SETUPSCEN_ERRORMARKER);
 
     // подготавливаем сценарии
+#if IOTM_LOCAL_SCENARIO_J4
+    if (scenarios.start()) {
+        Serial.println(F("Local scenario J4: READY"));
+    } else {
+        Serial.println(F("Local scenario J4: BLOCKED (scenario inactive)"));
+    }
+#else
     iotScen.loadScenario("/scenario.txt");
+#endif
     // создаем событие завершения инициализации основных моментов для возможности выполнения блока кода при загрузке
     createItemFromNet("onInit", "1", 1);
 //    elementsLoop(); //Для работы MQTT Брокера перенес ниже, иначе брокер падает если вызван до routerConnect();

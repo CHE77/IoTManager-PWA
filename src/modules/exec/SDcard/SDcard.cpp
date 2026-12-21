@@ -1,4 +1,5 @@
 #include "Global.h"
+#include "LocalScenarioMode.h"
 #include "classes/IoTItem.h"
 #include "FS.h"
 #include "SdFat.h"                // Работа через библиотеку SdFat
@@ -33,6 +34,7 @@ class SDcard : public IoTItem {
 
     // Метод проверки и переноса файла с SD на внутреннюю LittleFS
     bool importFileToLittleFS(const char* filename) {
+        if (!iotm_rpc::scenario::legacyWriteAllowed(filename)) return false;
         String content = readFileContent(filename);
         if (content.length() == 0) return false;
 

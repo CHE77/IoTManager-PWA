@@ -1,7 +1,7 @@
 // Exercise the real firmware lexer, parser, event index and evaluator.
 #include "scenario_fixture.h"
 #include "../../src/classes/IoTScenario.cpp"
-#include "LocalScenarioActivation.h"
+#include "LocalScenarioCoordinator.h"
 
 namespace {
 void run(IoTScenario& active,float expected) {
@@ -268,6 +268,115 @@ struct LostAck : Disk {
     using Disk::Disk;
     bool install(){assert(Disk::install());return false;}
 };
+void bootOwner() {
+    for(const auto& text:{a+"if a then b=",a+"if a then gone=1",a+"#\xc0\x80"}) {
+        Volume v(fresh(text));
+        IoTScenario engine;
+        Coordinator<Disk> owner(v.disk,engine);
+        const auto original=v.chip.bytes;
+        const auto writes=output.writes;
+        Allow allow;
+        Revision revision;
+        assert(!owner.start() && owner.inspect()==Boot::Ready);
+        assert(!owner.start() && !owner.revision(revision));
+        assert(owner.inspect()==Boot::Blocked);
+        assert(owner.restore(version(text),digest(a),allow)==Result::Blocked);
+        engine.exec("a");
+        assert(!allow.calls && writes==output.writes && v.chip.bytes==original);
+    }
+    for(const char* path:{cfg,live,"/.scn-next"}) {
+        Volume v(fresh());
+        IoTScenario engine;
+        Coordinator<Disk> owner(v.disk,engine);
+        assert(owner.inspect()==Boot::Ready);
+        v.put(path,c);
+        const auto changed=v.chip.bytes;
+        assert(!owner.start() && v.chip.bytes==changed);
+    }
+    Volume v(fresh());
+    IoTScenario engine;
+    Coordinator<Disk> owner(v.disk,engine);
+    v.put("/.scn-temp","broken");
+    const auto image=v.chip.bytes;
+    assert(owner.inspect()==Boot::Blocked && v.chip.bytes==image);
+    assert(!owner.start() && !lfs_remove(&v.fs,"/.scn-temp"));
+    assert(owner.inspect()==Boot::Blocked && !owner.start());
+}
+
+void recoveredPrograms() {
+    Volume v(fresh());
+    IoTScenario engine;
+    Coordinator<Disk> owner(v.disk,engine);
+    Revision revision;
+    Allow allow;
+    Input input(b);
+    assert(owner.save(version(a),digest(b),input,b.size(),allow)==Result::Blocked);
+    assert(owner.inspect()==Boot::Ready && !owner.revision(revision));
+    assert(owner.save(version(a),digest(b),input,b.size(),allow)==Result::Blocked);
+    assert(owner.start() && !owner.start() && owner.revision(revision) && revision==version(a));
+    assert(owner.save(version(a),digest(b),input,8193,allow)==Result::Rejected);
+    assert(!input.pos && !allow.calls);
+    run(engine,1);
+    unsigned nested=0;
+    auto approve=[&](const Revision&) {
+        ++nested;
+        Input other(c);
+        assert(!owner.revision(revision) && owner.inspect()==Boot::Blocked && !owner.start());
+        assert(owner.save(version(a),digest(c),other,c.size(),allow)==Result::Blocked);
+        assert(owner.restore(version(b),digest(a),allow)==Result::Blocked);
+        assert(!other.pos && !allow.calls);
+        return true;
+    };
+    for(bool undo:{false,true}) {
+        std::vector<Image> stops;
+        v.chip.snapshots=&stops;
+        auto result=undo?owner.restore(version(b),digest(a),approve)
+                        :owner.save(version(a),digest(b),input,b.size(),approve);
+        v.chip.snapshots=nullptr;
+        assert(result==Result::Stored && owner.revision(revision) && revision==version(undo?a:b));
+        run(engine,undo?1:2);
+        unsigned old=0,installed=0,aborted=0;
+        for(const auto& image:stops) {
+            Volume restart(image);
+            const auto program=restart.get(live);
+            assert(program==a || program==b);
+            IoTScenario recovered;
+            Coordinator<Disk> boot(restart.disk,recovered);
+            const auto writes=output.writes;
+            const auto status=boot.inspect();
+            assert(status!=Boot::Blocked && boot.start());
+            assert(boot.revision(revision) && revision==version(program));
+            assert(restart.get(live)==program && writes==output.writes);
+            if (status==Boot::Aborted) ++aborted;
+            if (program==(undo?a:b)) ++installed; else ++old;
+            run(recovered,program==a?1:2);
+        }
+        assert(old && installed && aborted);
+        std::printf("J4 %s: %zu boot and dispatch snapshots passed\n",undo?"restore":"save",stops.size());
+    }
+    assert(nested==2);
+}
+
+void uncertainOwner() {
+    Volume v(fresh());
+    LostAck disk(&v.fs);
+    IoTScenario engine;
+    Coordinator<LostAck> owner(disk,engine);
+    assert(owner.inspect()==Boot::Ready && owner.start());
+    Input input(b);
+    Allow allow;
+    Revision revision;
+    assert(owner.save(version(a),digest(b),input,b.size(),allow)==Result::Unknown);
+    assert(!owner.revision(revision) && owner.inspect()==Boot::Blocked);
+    assert(owner.restore(version(b),digest(a),allow)==Result::Blocked);
+    run(engine,1);
+    Volume restart(v.chip.bytes);
+    IoTScenario recovered;
+    Coordinator<Disk> next(restart.disk,recovered);
+    assert(next.inspect()==Boot::Ready && next.start());
+    run(recovered,2);
+}
+
 void uncertain() {
     Volume v(fresh());
     LostAck disk(&v.fs);
@@ -291,6 +400,9 @@ int main(){
     bindings();
     transition();
     uncertain();
+    bootOwner();
+    recoveredPrograms();
+    uncertainOwner();
     readErrors();
     boundary();
     std::puts("J2 detached parse, approval, save, restore and uncertain outcome passed");

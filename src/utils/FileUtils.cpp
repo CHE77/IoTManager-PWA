@@ -1,8 +1,10 @@
 #include "utils/FileUtils.h"
+#include "LocalScenarioMode.h"
 
 // данная функция записывает файл из буфера страницами указанного размера
 void writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t length, size_t headerLenth, size_t frameSize) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return;
     auto file = FileFS.open(path, FILE_WRITE);
     if (!file) {
         Serial.println(F("failed write file uint8tByFrames"));
@@ -28,6 +30,7 @@ void writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t l
 
 void writeFileUint8tByByte(const String& filename, uint8_t*& payload, size_t length, size_t headerLenth) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return;
     auto file = FileFS.open(path, FILE_WRITE);
     if (!file) {
         Serial.println(F("failed write file uint8tByByte"));
@@ -60,6 +63,7 @@ File seekFile(const String& filename, size_t position) {
 
 const String writeFile(const String& filename, const String& str) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return "failed";
 #if defined ESP32
     auto file = FileFS.open(path, FILE_WRITE, true);
 #endif
@@ -80,6 +84,7 @@ const String writeFile(const String& filename, const String& str) {
 
 const String writeEmptyFile(const String& filename) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return "failed";
 #if defined ESP32
     auto file = FileFS.open(path, FILE_WRITE, true);
 #endif
@@ -99,6 +104,7 @@ const String writeEmptyFile(const String& filename) {
 
 const String addFileLn(const String& filename, const String& str) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return "failed";
     auto file = FileFS.open(path, FILE_APPEND);
     if (!file) {
         return "failed";
@@ -111,6 +117,7 @@ const String addFileLn(const String& filename, const String& str) {
 
 const String addFile(const String& filename, const String& str) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return "failed";
     auto file = FileFS.open(path, FILE_APPEND);
     if (!file) {
         return "failed";
@@ -144,6 +151,8 @@ const String filepath(const String& filename) { return filename.startsWith("/") 
 bool cutFile(const String& src, const String& dst) {
     String srcPath = filepath(src);
     String dstPath = filepath(dst);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(srcPath.c_str()) ||
+        !iotm_rpc::scenario::legacyWriteAllowed(dstPath.c_str())) return false;
     SerialPrint(F("i"), F("FS"), "cut " + srcPath + " to " + dstPath);
     if (!FileFS.exists(srcPath)) {
         SerialPrint(F("E"), F("FS"), "not exist: " + srcPath);
@@ -189,6 +198,7 @@ size_t countJsonObj(const String filename, size_t& size) {
 // удаляем файл
 void removeFile(const String& filename) {
     String path = filepath(filename);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return;
     if (FileFS.exists(path)) {
         if (!FileFS.remove(path)) {
             SerialPrint("i", "Files", "remove file" + path);
@@ -200,6 +210,7 @@ void removeFile(const String& filename) {
 
 void removeDirectory(const String& dir) {
     String path = filepath(dir);
+    if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return;
     if (FileFS.exists(path)) {
         if (!FileFS.rmdir(path)) {
             SerialPrint("i", "Files", "remove dir" + path);

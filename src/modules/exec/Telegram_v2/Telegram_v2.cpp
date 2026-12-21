@@ -1,4 +1,5 @@
 #include "Global.h"
+#include "LocalScenarioMode.h"
 
 #include "DebugTrace.h"
 
@@ -690,6 +691,7 @@ public:
     {
         int _size = 0;
         String path = '/' + msg.fileName;
+        if (!iotm_rpc::scenario::legacyWriteAllowed(path.c_str())) return 0;
         auto file = FileFS.open(path, FILE_WRITE);
         if (file)
         {

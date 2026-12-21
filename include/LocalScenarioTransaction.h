@@ -121,6 +121,15 @@ public:
     Transaction(const Transaction&)=delete;
     Transaction& operator=(const Transaction&)=delete;
     bool available() const { return state==State::Ready; }
+    bool snapshot(Revision& out) const {
+        if (!available()) return false;
+        out=current;
+        return true;
+    }
+    template<class Store>
+    bool consistent(Store& s) const {
+        return available() && clean(s) && matches(s,current);
+    }
 
     template<class Store>
     Boot boot(Store& s) {

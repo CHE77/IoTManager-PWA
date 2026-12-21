@@ -1,4 +1,5 @@
 #include "Global.h"
+#include "LocalScenarioMode.h"
 #include "classes/IoTItem.h"
 
 class LogTxt : public IoTItem {
@@ -63,6 +64,7 @@ public:
         if (currentPath == "") {
             currentPath = "/db/" + String(dateBuf) + ".txt";
         }
+        if (!iotm_rpc::scenario::legacyWriteAllowed(currentPath.c_str())) return;
 
         // 3. Проверка лимита точек (строк) в существенном файле
         if (_points > 0 && FileFS.exists(currentPath)) {

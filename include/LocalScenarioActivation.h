@@ -8,7 +8,9 @@
 #if IOTM_LOCAL_SCENARIO_J2
 namespace iotm_rpc { namespace scenario {
 
-// Read the fixed J1 stage once. Hash the bytes actually supplied to the
+constexpr size_t maxProgramBytes=8192;
+
+// Read the selected J1 file once. Hash the bytes actually supplied to the
 // firmware lexer, including the optional UTF-8 BOM. Never treat I/O as EOF.
 template<class Store>
 class StagedInput final : public CandidateInput {
@@ -35,8 +37,8 @@ class StagedInput final : public CandidateInput {
         return true;
     }
 public:
-    explicit StagedInput(Store& disk):reader(disk,Path::Next) {
-        ok=disk.stat(Path::Next,left)==Read::Present && left<=8192 && reader.size(left);
+    StagedInput(Store& disk,Path path):reader(disk,path) {
+        ok=disk.stat(path,left)==Read::Present && left<=maxProgramBytes && reader.size(left);
     }
     int nextByte() override {
         if (!ok) return -1;
@@ -66,6 +68,22 @@ public:
 // Single synchronous owner. The caller supplies permission and resource
 // checks and excludes other writers for the entire call.
 class Activation {
+    template<class Store, class Check>
+    static bool parse(IoTScenario& candidate,Store& disk,Path path,
+                      const Revision& next,Check& approved,BindingIssue* issue) {
+        std::unique_ptr<StagedInput<Store>> stream(new (std::nothrow) StagedInput<Store>(disk,path));
+        if (!stream) return false;
+        Bindings bindings(issue);
+        candidate._bindings=&bindings;
+        candidate._input=stream.get();
+        candidate.parseRules();
+        candidate._input=nullptr;
+        candidate._bindings=nullptr;
+        if (candidate._parseError || !stream->complete(next.scenario)) return false;
+        stream.reset();
+        return bindings.current() && approved(next) && bindings.current();
+    }
+
     template<class Store, class Source, class Check>
     static Result update(IoTScenario& active, Transaction& tx, Store& disk,
                          const Revision& expected, const Digest& target,
@@ -77,17 +95,7 @@ class Activation {
         if (!candidate) return Result::Blocked;
         active._updating=true;
         auto validate=[&](const Revision& next) {
-            std::unique_ptr<StagedInput<Store>> stream(new (std::nothrow) StagedInput<Store>(disk));
-            if (!stream) return false;
-            Bindings bindings(issue);
-            candidate->_bindings=&bindings;
-            candidate->_input=stream.get();
-            candidate->parseRules();
-            candidate->_input=nullptr;
-            candidate->_bindings=nullptr;
-            if (candidate->_parseError || !stream->complete(next.scenario)) return false;
-            stream.reset();
-            return bindings.current() && approved(next) && bindings.current() &&
+            return parse(*candidate,disk,Path::Next,next,approved,issue) &&
                    !active._execDepth && !active._pendingFileName.length();
         };
         const Result result=input ? tx.save(disk,expected,target,*input,n,validate)
@@ -102,6 +110,24 @@ class Activation {
     }
 
 public:
+    // Only the installed file may populate the initial dispatch index.
+    template<class Store>
+    static bool start(IoTScenario& active,Transaction& tx,Store& disk,BindingIssue* issue) {
+        Revision installed;
+        if (issue) *issue=BindingIssue{};
+        if (active._execDepth || active._updating || active._pendingFileName.length() ||
+            active.file || !active._ifs.empty() || !tx.snapshot(installed)) return false;
+        std::unique_ptr<IoTScenario> candidate(new (std::nothrow) IoTScenario);
+        if (!candidate) return false;
+        active._updating=true;
+        auto verify=[&](const Revision&) { return tx.consistent(disk); };
+        const bool valid=parse(*candidate,disk,Path::Live,installed,verify,issue) &&
+                         !active._pendingFileName.length() && !active._execDepth;
+        if (valid) active._ifs.swap(candidate->_ifs);
+        active._updating=false;
+        return valid;
+    }
+
     template<class Store, class Source, class Check>
     static Result save(IoTScenario& active, Transaction& tx, Store& disk,
                        const Revision& expected, const Digest& target,

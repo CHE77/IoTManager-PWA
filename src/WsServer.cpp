@@ -3,6 +3,7 @@
 #include "MqttClient.h"
 #include "RpcSettingsBackend.h"
 #include "RpcLocalSavePolicy.h"
+#include "LocalScenarioMode.h"
 #include <stdlib.h>
 #include <string.h>
 extern IoTScenario iotScen;
@@ -217,6 +218,13 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             }
 
             // обработка кнопки сохранить
+#if IOTM_LOCAL_SCENARIO_J4
+            // Refuse the complete legacy save sequence, including reload
+            // and onStart. Layout is the middle frame of the same operation.
+            else if (headerStr == "/gifnoc|" || headerStr == "/tuoyal|" || headerStr == "/oiranecs|") {
+                Serial.println(F("Local scenario J4: legacy configuration save disabled"));
+            }
+#else
             else if (headerStr == "/gifnoc|") {
                 writeFileUint8tByFrames("config.json", payload, length, headerLenth, 256);
             }
@@ -233,6 +241,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 // выполнения блока кода при загрузке
                 createItemFromNet("onStart", "1", 1);
             }
+#endif
 
             //----------------------------------------------------------------------//
             // Страница веб интерфейса connection

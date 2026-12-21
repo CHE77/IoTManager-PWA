@@ -288,6 +288,7 @@ void* getAPI_Runtime(String subtype, String param) {
 }
 */
 #include "Global.h"
+#include "LocalScenarioMode.h"
 #include "classes/IoTItem.h"
 #include "ESPConfiguration.h"
 #include <FS.h>
@@ -331,6 +332,7 @@ private:
     }
 
     void saveToFS() {
+        if (!iotm_rpc::scenario::legacyWriteAllowed(_filePath.c_str())) return;
         ensureDirectoryExists(_filePath);
         fs::File f = FileFS.open(_filePath, FILE_WRITE);
         if (f) {

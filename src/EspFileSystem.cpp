@@ -1,6 +1,7 @@
 #include "EspFileSystem.h"
 #include "Global.h"
 #include "LocalSettingsMode.h"
+#include "LocalScenarioMode.h"
 #if defined(esp32c6_4mb) || defined(esp32c6_8mb)
 #include "esp_mac.h"
 #endif
@@ -52,6 +53,9 @@ void syncSettingsFlashJson()
 
 void resetSettingsFlashByPanic()
 {
+#if IOTM_LOCAL_SCENARIO_J4
+    return; // Never rename the configuration behind the journal owner.
+#endif
     FileFS.rename("/config.json", "/config_bak.json");
     /*
     update.configJson = readFile("config.json", 4096 * 4);

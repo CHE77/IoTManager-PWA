@@ -1,5 +1,6 @@
 #include "StandWebServer.h"
 #include "RpcSettingsBackend.h"
+#include "LocalScenarioMode.h"
 #ifdef STANDARD_WEB_SERVER
 
 // We'll use our own simple base64 implementation
@@ -328,7 +329,11 @@ HTTP.on("/email", HTTP_ANY, []() {
     // Обработка обновления от WS drag&drop
     HTTP.on("/update", HTTP_POST, []() {
         if (!requireAuth()) return;
+#if IOTM_LOCAL_SCENARIO_J4
+        HTTP.send(403,"text/plain","Disabled in local scenario lab mode");
+#else
         HTTP.send(200); // Для CORS
+#endif
       }, handleUpdateOTA);
     
     HTTP.on("/update", HTTP_OPTIONS, handleCors);
@@ -442,6 +447,9 @@ void handleCors() {
   }
   
   void handleUpdateOTA() {
+#if IOTM_LOCAL_SCENARIO_J4
+    return; // The upload callback runs before the final HTTP handler.
+#endif
     if (!uploadAuthorized()) return;
     UpdateType typeOTAfile = FIRMWARE;
     HTTPUpload& upload = HTTP.upload();
@@ -538,8 +546,8 @@ String getContentType(String filename) {
    Read the given file from the filesystem and stream it back to the client
 */
 bool handleFileRead(String path) {
-    // Recovery files contain settings. Keep them private even after a profile change.
-    if (path.indexOf(".rpc-settings.") >= 0) {
+    // Recovery files can contain settings or scripts, even after a profile change.
+    if (path.indexOf(".rpc-settings.") >= 0 || path.indexOf(".scn-") >= 0) {
         HTTP.send(403,"text/plain","Reserved file");
         return true;
     }
