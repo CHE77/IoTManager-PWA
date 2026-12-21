@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectScenario,readLocalScenario,maxScenarioBytes} from '../src/lib/localScenario.js';
-import {planScenarioEdit} from '../src/lib/scenarioEdit.js';
+import {planScenarioEdit,reviewScenario} from '../src/lib/scenarioEdit.js';
 
 const rows=[{id:'a'},{id:'b'}];
 const inspect=text=>inspectScenario(text,rows);
@@ -61,4 +61,55 @@ test('large rewrites keep full before/after text without a quadratic diff',async
  assert.equal(copy.changes.length,1);
  assert.equal(copy.changes[0].afterLine,'1–12000');
  assert.equal(copy.changes[0].after,draft.slice(0,-1));
+});
+
+test('scenario review distinguishes unchanged controller, external edits and convergent versions',async()=>{
+ const source=await read('if a then b=1\n');
+ const report=inspect('if a then b=2\n');
+ const copy=await read(report.text);
+ const other=await read('if a then b=3\n');
+ assert.equal(reviewScenario(source,report,source).state,'unchanged');
+ const match=reviewScenario(source,report,copy);
+ assert.equal(match.state,'identical');
+ assert.equal(match.views[1].sameBytes,true);
+ assert.deepEqual(match.views[1].changes,[]);
+ assert.equal(reviewScenario(source,source,other).state,'remote');
+ const conflict=reviewScenario(source,report,other);
+ assert.equal(conflict.state,'conflict');
+ assert.deepEqual(conflict.views.map(view=>view.changes.map(c=>[c.before,c.after])),[
+  [['if a then b=1','if a then b=3']],
+  [['if a then b=3','if a then b=2']]
+ ]);
+ assert.equal(conflict.current,other.original);
+ assert.equal(planScenarioEdit(source,report).text,copy.original);
+});
+
+test('comparison uses original bytes including BOM and CRLF, not just normalized text',async()=>{
+ const source=await read('\uFEFFif a then b=1\r\n');
+ const report=inspect('if a then b=2\n');
+ for(const original of ['if a then b=1\r\n','\uFEFFif a then b=1\n']){
+  const review=reviewScenario(source,report,await read(original));
+  assert.equal(review.state,'format');
+  assert.equal(review.views[0].sameBytes,false);
+  assert.deepEqual(review.views[0].changes,[]);
+  assert.equal(review.current,original);
+ }
+ const different=reviewScenario(source,report,await read(report.text));
+ assert.equal(different.state,'draft-format');
+ assert.equal(different.views[1].sameBytes,false);
+ assert.deepEqual(different.views[1].changes,[]);
+ const same=reviewScenario(source,report,await read('\uFEFFif a then b=2\r\n'));
+ assert.equal(same.state,'identical');
+ assert.equal(same.views[1].sameBytes,true);
+});
+
+test('broken remote syntax and unfinished drafts remain comparable without enabling export of invalid edits',async()=>{
+ const source=await read('if a then b=1');
+ const remote=await read('if a b=2');
+ const report=inspect('');
+ const result=reviewScenario(source,report,remote);
+ assert.equal(result.issues,true);
+ assert.equal(result.views[1].changes[0].after,null);
+ assert.equal(result.views[1].changes[0].before,remote.text);
+ assert.throws(()=>planScenarioEdit(source,report));
 });

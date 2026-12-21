@@ -44,8 +44,15 @@ export function planScenarioEdit(source,report){
  if(!report.complete||report.issues.length)throw Error('Сначала исправьте ошибки разбора сценария.');
  if(!report.text.trim())throw Error('Введите текст сценария.');
  if(report.text===source.text)throw Error('Нет изменений.');
- const a=source.text?source.text.split('\n'):[];
- const b=report.text.split('\n');
+ const plan=renderDraft(source,report.text);
+ if(new TextEncoder().encode(plan.text).length>maxScenarioBytes)
+  throw Error('С учётом переносов строк размер файла превысит 512 КБ.');
+ return plan;
+}
+
+function lineDiff(before,after){
+ const a=before?before.split('\n'):[];
+ const b=after?after.split('\n'):[];
  const blocks=changedBlocks(a,b);
  const changes=blocks.map(({start,end,next,stop})=>({
   before:start<end?a.slice(start,end).join('\n'):null,
@@ -54,6 +61,11 @@ export function planScenarioEdit(source,report){
   afterLine:next<stop?range(next,stop):null
  }));
 
+ return {lines:b,blocks,changes};
+}
+
+function renderDraft(source,draft){
+ const {lines:b,blocks,changes}=lineDiff(source.text,draft);
  // Textareas normalize all separators to LF. Preserve existing endings at
  // aligned lines, reusing the first separator for newly inserted lines.
  const endings=source.original.match(/\r\n?|\n/g)??[];
@@ -73,8 +85,32 @@ export function planScenarioEdit(source,report){
   b[i]+=separator;
   previous=separator;
  }
- const text=bom+b.join('');
- if(new TextEncoder().encode(text).length>maxScenarioBytes)
-  throw Error('С учётом переносов строк размер файла превысит 512 КБ.');
- return {text,changes};
+ return {text:bom+b.join(''),changes};
+}
+
+// The firmware has no document revision. Compare the exact UTF-8 sources,
+// keeping the textarea's normalized lines only for the human-readable diff.
+export function reviewScenario(source,report,remote){
+ const sameDraft=remote.text===report.text&&
+  remote.original===(report.text===source.text?source.original:renderDraft(source,report.text).text);
+ let state;
+ if(remote.original===source.original)state='unchanged';
+ else if(sameDraft)state='identical';
+ else if(remote.text===source.text)state='format';
+ else if(remote.text===report.text)state='draft-format';
+ else if(report.text===source.text)state='remote';
+ else state='conflict';
+
+ function view(before,after,from,to,sameBytes){
+  return {before,after,sameBytes,changes:from===to?[]:lineDiff(from,to).changes};
+ }
+ return {
+  state,
+  current:remote.original,
+  issues:!remote.complete||remote.issues.length>0,
+  views:[
+   view('Исходник','ESP',source.text,remote.text,remote.original===source.original),
+   view('ESP','Черновик',remote.text,report.text,sameDraft)
+  ]
+ };
 }

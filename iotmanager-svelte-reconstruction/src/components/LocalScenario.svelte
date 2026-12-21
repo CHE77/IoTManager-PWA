@@ -1,13 +1,22 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
  import {downloadScenario,filterReferences,inspectScenario,readLocalScenario} from '../lib/localScenario.js';
- import {planScenarioEdit} from '../lib/scenarioEdit.js';
+ import {planScenarioEdit,reviewScenario} from '../lib/scenarioEdit.js';
 
  import ScenarioCopy from './ScenarioCopy.svelte';
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
 
  export let rows,controller,onClose,connected,readScenario;
  let fromEsp=false,loadingEsp=false;
+ let check=null,checkError='',reviewOpen=false;
+ const messages={
+  unchanged:'Исходник на ESP не изменился.',
+  identical:'Файл на ESP уже совпадает с черновиком.',
+  format:'На ESP изменились только BOM или переносы строк.',
+  'draft-format':'Текст на ESP совпадает с черновиком. Отличаются BOM или переносы строк.',
+  remote:'На ESP появилась новая версия сценария.',
+  conflict:'Конфликт версий. На ESP и в черновике разные изменения.'
+ };
  let dialog,picker,editor,report,active,position=0,location,request=0,reading=false,error='';
  let filter='all',query='',limit=40,copying=false;
  let editing=false,source,draft='',timer,pending=false,editPreview=null;
@@ -22,7 +31,13 @@
   event.returnValue=true;
  }
 
+ function clearReview(){
+  check=null;
+  reviewOpen=false;
+  checkError='';
+ }
  function resetSelection(){
+  clearReview();
   active=null;
   location=null;
   error='';
@@ -41,6 +56,7 @@
   editor?.focus();
  }
  function updateDraft(value){
+  clearReview();
   draft=value;
   active=null;
   location=null;
@@ -77,9 +93,12 @@
  export function hasContent(){
   return !!report||editing||loadingEsp;
  }
- async function openEsp(){
-  if(reading||editing||!connected)return;
+ async function openEsp(verify=false){
+  if(reading||!connected||editing!==verify)return;
+  if(verify&&(!fromEsp||pending||error))return;
   const token=++request;
+  const reviewed=report;
+  clearReview();
   reading=loadingEsp=true;
   error='';
   try{
@@ -89,11 +108,23 @@
    try{result=await readLocalScenario(file,rows)}
    catch{throw Error('ESP передал некорректный текст сценария. Проверьте кодировку UTF-8.')}
    if(token!==request||!connected)return;
-   resetSelection();
-   report=result;
-   fromEsp=true;
+   if(verify){
+    if(!editing||pending||reviewed!==report){
+     checkError='Черновик изменился во время чтения. Повторите сверку.';
+     return;
+    }
+    const review=reviewScenario(source,report,result);
+    check={...review,message:messages[review.state],time:new Date().toLocaleTimeString('ru-RU')};
+    reviewOpen=true;
+   }else{
+    resetSelection();
+    report=result;
+    fromEsp=true;
+   }
   }catch(e){
-   if(token===request)error=e.message;
+   if(token!==request)return;
+   if(verify)checkError='Сверка не выполнена. '+e.message;
+   else error=e.message;
   }finally{
    if(token===request)reading=loadingEsp=false;
   }
@@ -150,12 +181,15 @@
   <div class="intro">
    <span>ESP · <bdi>{controller}</bdi>{#if fromEsp} · Файл с ESP{:else if report&&(!editing||source)} · Локальный файл{/if}</span>
    {#if editing}
-    <button class="discard" on:click={()=>finishEditing()}>Отменить правки</button>
-    <button class="primary compare" disabled={!changed||pending||!!error||!draft.trim()||report.issues.length>0||!report.complete} on:click={compare}>Сравнить</button>
+    <button class="discard" disabled={reading} on:click={()=>finishEditing()}>Отменить правки</button>
+    {#if fromEsp&&connected}
+     <button class="verify" disabled={reading||pending||!!error} on:click={()=>openEsp(true)}>Сверить с ESP</button>
+    {/if}
+    <button class="primary compare" disabled={reading||!changed||pending||!!error||!draft.trim()||report.issues.length>0||!report.complete} on:click={compare}>Сравнить</button>
    {:else}
     <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
     {#if connected}
-     <button class="primary esp-read" disabled={reading} on:click={openEsp}>{fromEsp?'Обновить с ESP':'Прочитать с ESP'}</button>
+     <button class="primary esp-read" disabled={reading} on:click={()=>openEsp()}>{fromEsp?'Обновить с ESP':'Прочитать с ESP'}</button>
     {/if}
     {#if fromEsp}
      <button class="backup" disabled={reading} on:click={()=>downloadScenario(report.original,'scenario-esp.txt')}>Скачать исходник</button>
@@ -172,6 +206,16 @@
   {:else if !report}
    <p>{#if connected}Прочитайте scenario.txt с ESP или откройте свой файл.{:else}Откройте свой файл scenario.txt.{/if} Поддерживается UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
    <p>Создайте сценарий с нуля или отредактируйте копию файла. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
+  {/if}
+  {#if editing&&fromEsp}
+   {#if checkError}
+    <p role="alert" class="warning">{checkError}</p>
+   {:else if check}
+    <div class="review" role="status">
+     <span>Сверка · {check.time} · {check.message}</span>
+     <button on:click={()=>reviewOpen=true}>Результат сверки</button>
+    </div>
+   {/if}
   {/if}
   {#if error}<p role="alert" class="warning">{error}</p>{/if}
   {#if report}
@@ -242,8 +286,9 @@
    {/if}
   {/if}
  </div>
- {#if copying||editPreview}
-  <ScenarioCopy {report} {rows} {active} {editPreview} onClose={()=>{copying=false;editPreview=null}}/>
+ {#if copying||editPreview||reviewOpen}
+  <ScenarioCopy {report} {rows} {active} {editPreview} check={reviewOpen?check:null}
+   onClose={()=>{copying=false;editPreview=null;reviewOpen=false}}/>
  {/if}
 </dialog>
 
@@ -251,7 +296,8 @@
  dialog{box-sizing:border-box;width:min(1060px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:12px;padding:0;color:#203846;overflow-wrap:anywhere}
  dialog[open]{display:flex;flex-direction:column}
  dialog::backdrop{background:#102b3c80}
- .heading,.intro,.summary,.nav,.filters{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap}
+ .heading,.intro,.summary,.nav,.filters,.review{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap}
+ .review{margin-top:8px;padding:6px 10px;background:#edf5f7;font-size:14px}
  .heading,.body{padding:12px 16px}
  .heading{border-bottom:1px solid #dbe6e8}
  h2{font-size:1.2rem;margin:0}

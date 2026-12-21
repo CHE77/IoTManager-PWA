@@ -748,6 +748,7 @@ async function checkLocalScenario(page){
   const discard=accept=>page.evaluate('(()=>{const old=window.confirm;let asked=false;try{window.confirm=()=>{asked=true;return '+accept+'};document.querySelector(".local-scenario .discard").click();return asked}finally{window.confirm=old}})()');
   await scenarioAction('.edit');
   await page.shows('Черновик сценария');
+  assert.ok(await page.evaluate('!document.querySelector(".local-scenario .verify")'));
   assert.ok(await page.evaluate('document.querySelector(".local-scenario .compare").disabled'));
   await scenarioAction('.issues button');
   assert.deepEqual(await selection(),['hidden','if a then b=1\nif b '.length,false]);
@@ -1151,7 +1152,9 @@ async function checkDisplayOrder(browser,url) {
           const value=key==='scenar'&&window.testScenario!==undefined?window.testScenario:original;
           if(key==='scenar'&&value===null)continue;
           const data=new TextEncoder().encode(key+'|0012|'+(key==='scenar'?value:JSON.stringify(value)));
-          queueMicrotask(()=>this.onmessage({data:data.buffer}));
+          if(command==='/config'&&key==='settin'&&window.holdSettings){
+            window.releaseSettings=()=>{window.holdSettings=false;this.onmessage({data:data.buffer})};
+          }else queueMicrotask(()=>this.onmessage({data:data.buffer}));
         }
       }
       close(){this.readyState=3}
@@ -1293,14 +1296,14 @@ async function checkDisplayOrder(browser,url) {
     await page.command('Emulation.setDeviceMetricsOverride',{width,height:730,deviceScaleFactor:1,mobile:width<600});
     assert.ok(await page.evaluate('[...document.querySelectorAll(".local-scenario[open],.local-scenario .body,.local-scenario .intro")].every(n=>n.scrollWidth<=n.clientWidth)'));
   }
-  const saved=await page.evaluate(`(async()=>{
+  const downloadFrom=selector=>page.evaluate(`(async()=>{
     const click=HTMLAnchorElement.prototype.click;
     let download;
     HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(async r=>({bytes:[...new Uint8Array(await r.arrayBuffer())],name:this.download}))};
-    try{document.querySelector('.local-scenario .backup').click();return await download}
+    try{document.querySelector(${JSON.stringify(selector)}).click();return await download}
     finally{HTMLAnchorElement.prototype.click=click}
   })()`);
-  assert.deepEqual(saved,{name:'scenario-esp.txt',bytes:[...new TextEncoder().encode(espText)]});
+  assert.deepEqual(await downloadFrom('.local-scenario .backup'),{name:'scenario-esp.txt',bytes:[...new TextEncoder().encode(espText)]});
   await requestScenario(null);
   await page.shows('ESP не передал сценарий');
   assert.equal(await currentText(),espText.slice(1).replaceAll('\r\n','\n'));
@@ -1316,6 +1319,65 @@ async function checkDisplayOrder(browser,url) {
   await page.command('Input.insertText',{text:'if a then b=3'});
   await page.shows('Есть изменения');
   assert.ok(await page.evaluate('!document.querySelector(".local-scenario .esp-read")'));
+  const verify=async text=>{
+    await page.until('document.querySelector(".local-scenario .verify")?.disabled===false','ready for ESP review');
+    await page.evaluate('window.testScenario='+JSON.stringify(text));
+    await page.evaluate('document.querySelector(".local-scenario .verify").click()');
+  };
+  const backToDraft=async()=>{
+    await page.click('К редактированию');
+    await page.until('!document.querySelector(".scenario-copy")','closed ESP review');
+  };
+  const compared=()=>page.evaluate('[...document.querySelectorAll(".scenario-copy code")].map(n=>n.textContent)');
+  await verify('if a then b=2');
+  await page.shows('Исходник на ESP не изменился.');
+  assert.deepEqual(await compared(),['if a then b=2','if a then b=3']);
+  await backToDraft();
+  await verify('if a then b=3');
+  await page.shows('Файл на ESP уже совпадает с черновиком.');
+  await page.click('ESP → Черновик');
+  await page.shows('Совпадение до байта.');
+  await backToDraft();
+  const remoteFile='\uFEFFif a then b=4';
+  await verify(remoteFile);
+  await page.shows('Конфликт версий.');
+  assert.deepEqual(await compared(),['if a then b=2','if a then b=4']);
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:730,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".scenario-copy[open],.scenario-copy .content,.scenario-copy .actions,.scenario-copy .versions")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('ESP → Черновик');
+  assert.deepEqual(await compared(),['if a then b=4','if a then b=3']);
+  assert.deepEqual(await downloadFrom('.scenario-copy .download'),{name:'scenario-esp-current.txt',bytes:[...new TextEncoder().encode(remoteFile)]});
+  await backToDraft();
+  assert.equal(await currentText(),'if a then b=3');
+  await page.click('Результат сверки');
+  await page.until('document.querySelector(".scenario-copy[open] .versions")','reopened ESP comparison');
+  await backToDraft();
+  await verify(null);
+  await page.shows('Сверка не выполнена.');
+  assert.ok(await page.evaluate('!document.querySelector(".local-scenario .review,.scenario-copy")'));
+  assert.equal(await currentText(),'if a then b=3');
+  await page.evaluate('window.holdSettings=true');
+  await verify('if a then b=5');
+  await page.until('window.releaseSettings&&document.querySelector(".local-scenario .verify").disabled','waiting for final packet');
+  const replaceDraft=async text=>{
+    await page.evaluate('document.querySelector(".local-scenario textarea").select()');
+    await page.command('Input.insertText',{text});
+  };
+  await replaceDraft('if a then b=6');
+  await page.evaluate('window.releaseSettings()');
+  await page.shows('Черновик изменился во время чтения.');
+  assert.equal(await currentText(),'if a then b=6');
+  assert.ok(await page.evaluate('!document.querySelector(".scenario-copy")'));
+  await verify('if a then b=6');
+  await page.shows('Файл на ESP уже совпадает с черновиком.');
+  await backToDraft();
+  await replaceDraft('if a then b=3');
+  assert.ok(await page.evaluate('!document.querySelector(".local-scenario .review")'));
+  assert.deepEqual(await page.evaluate('sent.filter(c=>c!=="/pi")'),[...previous,...Array(10).fill('/config')]);
+  assert.equal(await scenarioStorage(),stored);
+  console.log('LAN ESP review passed: unchanged, identical, conflict, missing, stale, cached comparison, no writes');
   await page.evaluate('window.simulateClose()');
   await page.shows('Связь с ESP потеряна.');
   assert.equal(await currentText(),'if a then b=3');

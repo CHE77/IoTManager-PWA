@@ -4,14 +4,18 @@
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
  import {planScenarioCopy,scenarioTargets} from '../lib/scenarioCopy.js';
 
- export let report,rows,active,onClose,editPreview=null;
+ export let report,rows,active,onClose,editPreview=null,check=null;
  const sources=report.entries.filter(group=>canRenameReference(group.id));
  const counts=new Map(sources.map(group=>[group.id,group.hits.length]));
  const targets=scenarioTargets(rows);
  let from=counts.has(active?.id)?active.id:sources[0]?.id;
- let dialog,body,preview=editPreview,error='',limit=30,replacements=new Map();
+ let dialog,body,preview=check?check.views[check.state==='unchanged'?1:0]:editPreview,error='',limit=30,replacements=new Map();
  onMount(()=>dialog.showModal());
 
+ function showView(view){
+  preview=view;
+  limit=30;
+ }
  function choose(to,id=from){
   if(to)replacements.set(id,to);
   else replacements.delete(id);
@@ -28,10 +32,22 @@
 </script>
 
 <dialog class="scenario-copy" aria-labelledby="copy-title" bind:this={dialog} on:close={onClose}>
- <h2 id="copy-title">{editPreview?'Сравнение с исходником':preview?'Проверка замен':'Замена ID в копии'}</h2>
+ <h2 id="copy-title">{check?'Сверка с ESP · '+check.time:editPreview?'Сравнение с исходником':preview?'Проверка замен':'Замена ID в копии'}</h2>
  <div class="content" bind:this={body}>
   {#if preview}
-   {#if editPreview}
+   {#if check}
+    <p role="status" class:warning={check.state==='conflict'}><strong>{check.message}</strong></p>
+    {#if check.issues}<p class="warning">В полученном с ESP сценарии есть ошибки разбора.</p>{/if}
+    <p>Файл на ESP, исходник и черновик остались без изменений.</p>
+    <div class="versions">
+     {#each check.views as view}
+      <button aria-pressed={preview===view} on:click={()=>showView(view)}>{view.before} → {view.after}</button>
+     {/each}
+    </div>
+    {#if !preview.changes.length}
+     <p>{preview.sameBytes?'Совпадение до байта.':'Текст совпадает. Различаются BOM или переносы строк.'}</p>
+    {/if}
+   {:else if editPreview}
     <p role="status">Изменено фрагментов · {preview.changes.length}</p>
     {#if report.counts.unknown}<p class="warning">ID вне ESP · {report.counts.unknown}. Проверьте сетевые привязки.</p>{/if}
    {:else}
@@ -40,19 +56,19 @@
    {#if preview.merged?.length}
     <p class="warning">Ссылки на разные элементы объединятся. Проверьте ID <bdi>{preview.merged.join(', ')}</bdi>.</p>
    {/if}
-   <p>Проверьте команды и аргументы. Скачивание сохранит отдельный файл. На ESP ничего не отправится.</p>
+   {#if !check}<p>Проверьте команды и аргументы. Скачивание сохранит отдельный файл. На ESP ничего не отправится.</p>{/if}
    {#each preview.changes.slice(0,limit) as change}
     <section>
-     {#if editPreview}
+     {#if editPreview||check}
       <strong>{change.before===null?'Добавлено':change.after===null?'Удалено':'Изменено'}</strong>
      {:else}
       <strong>Строка {change.line}</strong>
      {/if}
      {#if change.before!==null}
-      <div class="before"><span>Было {change.beforeLine??''}</span><code>{change.before||'⏎'}</code></div>
+      <div class="before"><span>{preview.before??'Было'} {change.beforeLine??''}</span><code>{change.before||'⏎'}</code></div>
      {/if}
      {#if change.after!==null}
-      <div class="after"><span>Станет {change.afterLine??''}</span><code>{change.after||'⏎'}</code></div>
+      <div class="after"><span>{preview.after??'Станет'} {change.afterLine??''}</span><code>{change.after||'⏎'}</code></div>
      {/if}
     </section>
    {/each}
@@ -87,8 +103,10 @@
   {/if}
  </div>
  <div class="actions">
-  <button on:click={()=>dialog.close()}>{editPreview?'К редактированию':'Отмена'}</button>
-  {#if preview}
+  <button on:click={()=>dialog.close()}>{editPreview||check?'К редактированию':'Отмена'}</button>
+  {#if check}
+   <button class="primary download" on:click={()=>downloadScenario(check.current,'scenario-esp-current.txt')}>Скачать версию ESP</button>
+  {:else if preview}
    {#if !editPreview}<button on:click={()=>{preview=null;dialog.scrollTop=body.scrollTop=0}}>Назад</button>{/if}
    <button class="primary download" on:click={()=>downloadScenario(preview.text,'scenario-edited.txt')}>Скачать scenario-edited.txt</button>
   {:else}
@@ -109,7 +127,9 @@
  .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
  select,button{box-sizing:border-box;min-width:0;max-width:100%;margin:0;font-size:16px;border:1px solid #9db4ba;border-radius:6px;padding:7px 10px;background:white;color:#145856;min-height:42px}
  select{display:block;width:100%;margin-top:4px}
- .primary{background:#116964;color:white}
+ .versions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+ .versions button{flex:1 1 170px}
+ .primary,.versions button[aria-pressed=true]{background:#116964;color:white}
  button:disabled{opacity:.5}
  .actions,.pair{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;border-top:1px solid #dbe6e8}
  .pair{padding:6px 0}
