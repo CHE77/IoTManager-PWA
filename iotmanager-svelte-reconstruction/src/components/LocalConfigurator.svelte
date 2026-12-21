@@ -7,6 +7,7 @@
  import LocalOrderDraft from './LocalOrderDraft.svelte';
  import LocalTabEdit from './LocalTabEdit.svelte';
  import LocalViewFile from './LocalViewFile.svelte';
+ import PanelConfigCopy from './PanelConfigCopy.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
@@ -27,7 +28,7 @@
  }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
- let fields=new Map(),editingTab=false,members=null,fileOpen=false;
+ let fields=new Map(),editingTab=false,members=null,fileOpen=false,copyOpen=false;
  function imported(){
   fileOpen=false;
   resetFilters();
@@ -159,8 +160,9 @@
     {#if snapshot.rows.length}
      <button on:click={()=>members=new Set()}>Выбрать элементы</button>
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
+     <button aria-haspopup="dialog" on:click={()=>fileOpen=true}>Файл вида панели</button>
+     <button aria-haspopup="dialog" on:click={()=>copyOpen=true}>Копия JSON</button>
     {/if}
-    {#if snapshot.rows.length}<button aria-haspopup="dialog" on:click={()=>fileOpen=true}>Файл вида панели</button>{/if}
     {#if selected}<button aria-haspopup="dialog" on:click={()=>editingTab=true}>Переименовать вкладку</button>{/if}
     {#if fields.size||pageOrder.length||order.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
@@ -169,6 +171,9 @@
     <p class="hint">Выбор сохраняется при поиске и переключении вкладок. Перед переносом проверьте весь список.</p>
    {:else}
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
+   {/if}
+   {#if copyOpen}
+    <PanelConfigCopy {snapshot} {fields} {order} onClose={()=>copyOpen=false}/>
    {/if}
    {#if fileOpen}
     <LocalViewFile {snapshot} {layout} {storageKey} {order} {fields} {pageOrder} onClose={()=>fileOpen=false} onApply={imported}/>

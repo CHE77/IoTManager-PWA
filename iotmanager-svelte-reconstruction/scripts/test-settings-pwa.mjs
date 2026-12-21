@@ -654,6 +654,79 @@ async function checkTabMove(page,savedOrder){
   console.log('LAN multi-select passed: filters, tab switch, preview, cancel, new and existing target, bindings and reload');
 }
 
+async function checkConfigCopy(page){
+  const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(c=>c!=="/pi")])');
+  const before=await state();
+  const config=['a','b','hidden'].map(id=>({id,subtype:'Variable',page:'Дом',descr:id.toUpperCase(),
+    widget:id==='hidden'?'nil':'text',order:id==='b'?1:9,unknown:{nested:'omit-me'}}));
+  const load=content=>page.evaluate(`(()=>{
+    const input=document.querySelector('.config-copy input[type=file]');
+    const files=new DataTransfer();
+    files.items.add(new File([${JSON.stringify(JSON.stringify(content))}],'input.json',{type:'application/json'}));
+    input.files=files.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  const download=()=>page.evaluate(`(async()=>{
+    const click=HTMLAnchorElement.prototype.click;
+    let download;
+    HTMLAnchorElement.prototype.click=function(){
+      download=fetch(this.href).then(async r=>({data:await r.json(),name:this.download}));
+    };
+    try{
+      document.querySelector('.config-copy .footer > button').click();
+      return await download;
+    }finally{HTMLAnchorElement.prototype.click=click}
+  })()`);
+  const change=(selector,value)=>page.evaluate(`(()=>{
+    const field=document.querySelector('.config-copy '+${JSON.stringify(selector)});
+    if(field.tagName==='SELECT')field.selectedIndex=${JSON.stringify(value)};
+    else field.value=${JSON.stringify(value)};
+    field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input'));
+  })()`);
+  await page.click('Копия JSON');
+  await load(config.slice(1));
+  await page.shows('Файл не совпадает с конфигурацией ESP.');
+  assert.ok(await page.evaluate('!document.querySelector(".config-copy .footer")'));
+  await load(config);
+  await page.shows('Элементы config.json');
+  assert.ok(await page.evaluate('document.querySelector(".config-copy input[type=checkbox]").checked'));
+  assert.ok(await page.evaluate('!document.querySelector(".config-copy").innerText.includes("omit-me")'));
+  const result=await download();
+  assert.equal(result.name,'config-edited.json');
+  assert.deepEqual(result.data.map(row=>row.id),['a','b','hidden']);
+  assert.deepEqual(result.data.map(row=>row.page),['Двор','Зал','Двор']);
+  assert.equal(result.data[0].descr,'Датчик <1>');
+  assert.equal(result.data[0].order,1);
+  assert.ok(result.data.every(row=>row.unknown.nested==='omit-me'));
+  const catalog=[{num:0,name:'Выберите'},{header:'Тест'},{...config[0],num:1,name:'Первый'},{...config[0],num:2,name:'Второй'}];
+  await load(catalog);
+  await page.shows('Шаблоны items.json');
+  await change('select',1);
+  await change('label:nth-of-type(2) select',2);
+  await change('.fields label:last-child input','bad');
+  await page.shows('Укажите числовой порядок');
+  assert.ok(await page.evaluate('document.querySelector(".config-copy .footer > button").disabled'));
+  await change('.fields label:last-child input','-2,5');
+  await change('.fields label:first-child input','Шаблон 2');
+  await page.shows('Изменений · 3');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".config-copy[open],.config-copy .body")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('Изменений · 3');
+  await page.until('document.activeElement?.innerText==="Что изменится"','review changes');
+  const copy=await download();
+  assert.equal(copy.name,'items-edited.json');
+  assert.deepEqual(copy.data.slice(0,3),catalog.slice(0,3));
+  assert.deepEqual(copy.data[3],{...catalog[3],order:-2.5,descr:'Шаблон 2',page:'Двор'});
+  await page.click('Сбросить шаблон');
+  await page.shows('Нет изменений для скачивания.');
+  await page.click('Закрыть');
+  await page.until('!document.querySelector(".config-copy")','close file editor');
+  assert.equal(await state(),before);
+  console.log('LAN file copies passed: source match, hidden order, catalog duplicate IDs, explicit selection, no storage or network writes');
+}
+
 async function checkViewFile(page,savedOrder){
   const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(x=>x!=="/pi")])');
   const before=await state();
@@ -830,6 +903,7 @@ async function checkCaptionDraft(page){
   await page.until('!document.querySelector(".order-draft")','cancel tab edit');
   await page.shows('Вкладка · Балкон');
   await checkTabMove(page,savedOrder);
+  await checkConfigCopy(page);
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');
   const beforeReset=await savedOrder();

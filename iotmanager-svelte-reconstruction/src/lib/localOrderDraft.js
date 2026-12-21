@@ -95,7 +95,7 @@ function assignPage(source,fields,affected,next,pages){
  return {affected,pages,overrides};
 }
 
-function weight(input){
+export function parseOrderWeight(input){
  const value=String(input).trim().replace(',','.');
  if(!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value))return null;
  const n=Number(value);
@@ -116,7 +116,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
   }
   if(Object.keys(patch).length>1)overrides.set(row.id,patch);
   if(!edits.has(row.id)||(members&&!members.has(row.id)))return row;
-  const order=weight(edits.get(row.id));
+  const order=parseOrderWeight(edits.get(row.id));
   if(order===null){invalid.add(row.id);return row}
   if(order!==row.order)changes.push({id:row.id,before:row.order,after:order});
   return {...row,order};
