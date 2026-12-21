@@ -1,4 +1,4 @@
-# MQTT PWA — client.6
+# MQTT PWA — client.20
 
 Run npm run build and npm run preview in iotmanager-svelte-reconstruction.
 Open http://127.0.0.1:4173/?mode=mqtt-classic on that computer. For other
@@ -14,7 +14,7 @@ only the exact launch navigation and allowlisted build assets. No fallback
 for arbitrary URLs, proxy paths or configuration responses. The worker
 verifies asset digests on install, waits for existing windows to close,
 and removes only superseded shell caches on activation. No reload during
-an operation. No background commands, automatic reconnect or replay.
+an operation. The worker never connects to a broker or replays commands.
 The separate embedded bundle has no service worker.
 
 Saved profiles retain a display-only heartbeat preview per known device
@@ -25,9 +25,22 @@ alias stays separate. Both previews are local to the browser origin and
 profile. Neither supplies a live status, version or capability. Forgetting
 a device, deleting its profile or changing connection scope drops that
 both previews. When the browser reports offline, the MQTT session closes and
-a read-only view shows the selected profile's stale previews. Reconnect
-explicitly on return. A broker outage with a working network still uses
-the normal broker-lost indication. A foregrounded connected client asks
+a read-only view shows the selected profile's stale previews. When the
+page starts or the browser comes back online, Classic reconnects only
+with a previously enrolled, selected profile. The first successful manual
+login with automatic connection enabled enrolls it. A transport outage
+triggers retries after 2, 4, 8, 16, then 30 seconds. Manual disconnect
+pauses retries for this launch. Rejected credentials remove the saved
+login. A denied Classic subscription stops retrying. New connections use a
+clean session and subscribe before HELLO. Control messages are never replayed.
+
+Profile JSON contains a random record reference. IndexedDB holds the
+AES-GCM ciphertext, nonce and a non-exportable Web Crypto key. Authentication
+binds the record to the exact profile, endpoint, username, prefix, discovery
+mode and controller ID. Code on the same origin can still use that key.
+Use only on a trusted personal device and a dedicated origin. Disable
+automatic login or delete the profile to remove its record.
+A foregrounded connected client asks
 for fresh data when the HELLO interval permits. The browser may suspend
 a hidden app.
 
@@ -41,7 +54,7 @@ device and keeps its heartbeat preview.
 
 Run npm test and npm run build. In a clean browser profile, open launch
 online once and wait for the worker to activate. Check installability,
-offline reload, read-only previews, manual reconnection and update notice.
+offline reload, read-only previews, automatic and manual reconnection, and update notice.
 The local Chrome smoke test used a disposable profile, emulated network
 loss, 360/768/1366 px viewports, keyboard focus and a second worker version.
 A separate mock MQTT transport checked 20 reconnects, late messages and

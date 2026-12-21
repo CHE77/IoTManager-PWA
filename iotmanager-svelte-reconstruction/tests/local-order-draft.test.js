@@ -140,3 +140,17 @@ test('order changes preserve scoped local captions without storing raw widget da
  store.set('one',JSON.stringify({ids:['a'],fields:[{id:'a',widget:'text',page:' malformed'}]}));
  assert.equal(readPresentation('one').fields.size,0);
 });
+
+test('tab drafts reorder only their original slots and retain other pages and hidden items',()=>{
+ const {snapshot,layout}=fixture();
+ const source=orderSource(snapshot,layout);
+ const members=new Set(['graph','value']);
+ const before=['switch','value','aux','graph'];
+ const fields=new Map([['switch',{widget:'relay',descr:'Лампа'}],['graph',{widget:'trend',page:'Сад'}]]);
+ const review=reviewOrder(source,new Map([['graph','-7'],['switch','99']]),fields,before,members);
+ assert.deepEqual(review.ids,['switch','graph','aux','value']);
+ assert.deepEqual(review.overrides.get('switch'),fields.get('switch'));
+ assert.deepEqual(orderPreview(source,review).draft.pages[1].rows.map(row=>row.widget.topic),['switch','graph','graph-date']);
+ assert.deepEqual(reviewOrder(source,new Map(),fields,before,members).ids,before);
+ assert.deepEqual(reviewOrder(source,new Map([['graph','-7']]),fields,[],members).ids,['aux','graph','switch','value']);
+});

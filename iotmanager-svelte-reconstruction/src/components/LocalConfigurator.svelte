@@ -112,9 +112,9 @@
     {#if fields.size}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} bind:order storageKey={orderKey('esp',snapshot.root)}/>
    </div>
-   <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} Черновик и сортировка охватывают все элементы.{/if}</p>
+   <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик откроет вкладку целиком.':'Черновик откроет все элементы.'} Ручная сортировка охватывает весь список.{/if}</p>
    {#if draftOpen}
-    <LocalOrderDraft {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
+    <LocalOrderDraft {selected} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}
    {#if rows.length}
     <div class="head" aria-hidden="true"><span>Элемент</span><span>Модуль</span><span>Вкладка</span><span>Виджет</span><span>Порядок</span></div>

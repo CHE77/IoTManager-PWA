@@ -1,10 +1,14 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
  import {version} from '../../package.json';
- import {rememberClassicHeartbeat,normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
+ import {currentLogin,deleteLogin,readLogin,retryDelay,saveLogin} from '../lib/classicAuto.js';
+ import {setClassicAutoId,rememberClassicHeartbeat,normalizeClassicProfile,sameClassicScope,readClassicProfiles,saveClassicProfile,selectClassicProfile,deleteClassicProfile,rememberClassicDevices,nameClassicDevice,forgetClassicDevice,seedClassicFleet} from '../lib/classicProfiles.js';
  import {classicChartView,pruneClassicCharts} from '../lib/classicCharts.js';
  import {trace} from '../lib/trace.js';
  import LocalDashboard from './LocalDashboard.svelte';
+ export let paused=false;
+ const canRemember=import.meta.env.PROD&&import.meta.env.IOTM_PWA;
+ let autoWanted=canRemember,retry=null,handshake=null,attempt=0,retrySeconds=0;
  let localView=false,mqttMenu=null,lanMenu=null,lanReady=false,lanOpen=false;
  $: menu=localView?lanMenu:mqttMenu;
  $: connected=localView?lanReady:ready;
@@ -37,7 +41,7 @@
  let url='ws://127.0.0.1:9002/mqtt',prefix='/IoTmanager',id='10995488-1458208',user='classic-ui',password='';
  let discovery=false,fleet=emptyClassicFleet(),selected='';
  let client=null,epoch=0,broker='idle',ready=false,loading=false,error='',notice='',data=emptyClassic(),timer=null,opts=null,lastMessage='';
- const statuses={idle:'Не подключено',connecting:'Подключение…',disconnected:'Отключено',failed:'Ошибка подключения',online:'Подключено'};
+ const statuses={idle:'Не подключено',retry:'Повтор подключения',connecting:'Подключение…',disconnected:'Отключено',failed:'Ошибка подключения',online:'Подключено'};
  $: status=broker==='online'&&!ready?'Подписка…':statuses[broker];
  function deviceStatus(device,state){
   return state==='online'?classicAvailability(device,true):'Нет подключения MQTT';
@@ -51,15 +55,18 @@
  function scope(){return normalizeClassicProfile({name:profileName,url,prefix,id,username:user,discovery});}
  function matchesProfile(p,url,prefix,id,user,discovery){try{return sameClassicScope(p,normalizeClassicProfile({name:'scope',url,prefix,id,username:user,discovery}))}catch{return false}}
  function applyStore(d){profiles=d.profiles;savedName=d.selected;}
- function loadProfile(p){profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;activeScope=null;notice='';error='';controlNotice='';broker='idle';profileNotice='Профиль загружен.';}
+ function loadProfile(p){autoWanted=canRemember;profileName=p.name;url=p.url;prefix=p.prefix;id=p.id||'10995488-1458208';user=p.username;discovery=p.discovery;password='';fleet=seedClassicFleet(p);selected=discovery?([...fleet.keys()][0]||''):p.id;opts=null;activeScope=null;notice='';error='';controlNotice='';broker='idle';profileNotice='Профиль загружен.';}
  function chooseProfile(name){if(client||loading||!name)return;try{const d=selectClassicProfile(localStorage,name);applyStore(d);loadProfile(d.profiles.find(p=>p.name===name));}catch(e){profileNotice=e.message;}}
  function saveConnection(){
   try{
    const p=scope();
    // Keep the latest scoped aliases and snapshots even if another tab edited them.
    const d=saveClassicProfile(localStorage,{...p,devices:undefined});
+   for(const old of profiles){
+    if(old.autoId&&!d.profiles.some(next=>next.autoId===old.autoId))discard(old.autoId);
+   }
    applyStore(d);
-   profileNotice='Профиль сохранён без пароля.';
+   profileNotice='Профиль сохранён.';
    if(sameClassicScope(activeScope,p)){
     const ids=[...fleet].filter(([,e])=>e.lastSeen!==null||e.infoSource==='live').map(([id])=>id);
     rememberDevices(ids);
@@ -80,8 +87,11 @@
  }
  function renameDevice(device,name){try{applyStore(nameClassicDevice(localStorage,savedName,scope(),device,name));profileNotice='Локальный псевдоним сохранён в браузере.';}catch(e){profileNotice=e.message;}}
  function forgetDevice(device){if(client||loading)return;try{applyStore(forgetClassicDevice(localStorage,savedName,device));fleet=new Map(fleet);fleet.delete(device);if(selected===device)selected=[...fleet.keys()][0]||'';}catch(e){profileNotice=e.message;}}
- function removeProfile(){if(client||loading||!savedName)return;try{applyStore(deleteClassicProfile(localStorage,savedName));fleet=emptyClassicFleet();selected='';opts=null;activeScope=null;profileNotice='Профиль удалён.';}catch(e){profileNotice=e.message;}}
- onMount(()=>{try{const d=readClassicProfiles(localStorage);applyStore(d);const p=d.profiles.find(x=>x.name===d.selected);if(p)loadProfile(p);}catch{profileNotice='Хранилище браузера недоступно.';}});
+ function removeProfile(){if(client||loading||!savedName)return;try{const ref=savedProfile?.autoId;applyStore(deleteClassicProfile(localStorage,savedName));if(ref)discard(ref);fleet=emptyClassicFleet();selected='';opts=null;activeScope=null;profileNotice='Профиль удалён.';}catch(e){profileNotice=e.message;}}
+ onMount(()=>{try{const d=readClassicProfiles(localStorage);applyStore(d);const p=d.profiles.find(x=>x.name===d.selected);if(p){
+  loadProfile(p);
+  if(canRemember&&!paused&&p.autoId)connect(p);
+ }}catch{profileNotice='Хранилище браузера недоступно.';}});
  $: visibleFleet=(activeScope?matchesProfile(activeScope,url,prefix,id,user,discovery):profileMatches)?fleet:emptyClassicFleet();
  $: devices=[...visibleFleet.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([device,item])=>{
   const saved=savedDevices.get(device);
@@ -97,22 +107,124 @@
  $: activeOpts=discovery?(selected&&opts?{...opts,id:selected,root:opts.prefix+'/'+selected}:null):opts;
  $: controlIds=ready&&broker==='online'&&!loading&&!pending&&!requiresRefresh&&!entry?.needsSync?classicControllableIds(activeOpts,data):[];
  function finishControl(kind,message){clearTimeout(controlTimer);controlTimer=null;pending=null;controlNotice=message;trace('control_result',{kind});if(!['confirmed','sent_action'].includes(kind)){requiresRefresh=true;}}
- function disconnect(){if(pending)finishControl('unknown','Связь прервана. Результат неизвестен; повторной отправки нет.');requiresRefresh=false;epoch++;clearTimeout(timer);clearInterval(autoProbe);timer=null;autoProbe=null;probe=null;const old=client;client=null;old?.end(true);broker='disconnected';notice='';extendedNotice='';error='';ready=false;loading=false;fleet=classicBrokerLost(fleet);password='';}
- function fail(message){
+ function discard(ref){
+  deleteLogin(ref).catch(()=>{profileNotice='Не удалось очистить хранилище автовхода.'});
+ }
+ function forgetLogin(p){
+  if(!p?.autoId)return;
+  try{
+   profiles=setClassicAutoId(localStorage,p,null).profiles;
+   discard(p.autoId);
+   profileNotice='Автовход отключён. Данные входа удалены.';
+  }catch{profileNotice='Не удалось отключить автовход. Проверьте хранилище браузера.'}
+ }
+ async function enroll(p,secret,e){
+  try{
+   const state=readClassicProfiles(localStorage);
+   const old=state.profiles.find(item=>item.name===p.name);
+   if((old&&!sameClassicScope(old,p))||(!old&&state.profiles.length>=20)){
+    profileNotice='Для автовхода сохраните настройки под отдельным именем и подключитесь снова.';
+    return;
+   }
+   const saved=saveClassicProfile(localStorage,{...p,devices:undefined});
+   applyStore(saved);
+   const next=await saveLogin(localStorage,saved.profiles[0],secret,()=>e===epoch);
+   if(e===epoch&&next)profiles=next;
+  }catch{
+   if(e===epoch)profileNotice='Не удалось запомнить вход в этом браузере. Подключение доступно вручную.';
+  }
+ }
+ function stop(){
+  paused=true;
+  attempt=0;
+  disconnect();
+ }
+ function disconnect(){
+  clearTimeout(retry);
+  clearTimeout(handshake);
+  clearTimeout(timer);
+  clearInterval(autoProbe);
+  retry=handshake=timer=autoProbe=probe=null;
+  if(pending)finishControl('unknown','Связь прервана. Результат неизвестен. Повторной отправки нет.');
+  requiresRefresh=false;
+  epoch++;
+  const old=client;
+  client=null;
+  old?.end(true);
+  broker='disconnected';
+  notice=extendedNotice=error=password='';
+  ready=loading=false;
+  fleet=classicBrokerLost(fleet);
+ }
+ function fail(message,again=null){
   disconnect();
   broker='failed';
   error=message;
+  if(again&&!paused&&currentLogin(localStorage,again)){
+   broker='retry';
+   loading=true;
+   retrySeconds=retryDelay(attempt++);
+   retry=setTimeout(()=>{
+    retry=null;
+    loading=false;
+    connect(again);
+   },retrySeconds*1000);
+  }
   if(!localView)window.scrollTo(0,0);
  }
- async function connect(){if(client||loading)return;error='';notice='';controlNotice='';extendedNotice='';profileNotice='';broker='connecting';loading=true;const e=++epoch;try{
-  opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});const stored=profiles.find(p=>p.name===savedName);fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();selected=discovery?(fleet.has(selected)?selected:[...fleet.keys()][0]||''):opts.id;if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});const mqtt=await import('mqtt');if(e!==epoch)return;
-  const c=client=mqtt.connect(opts.endpoint,{username:activeScope.username||undefined,password:password||undefined,clientId:'iotm-classic-'+crypto.randomUUID(),protocolVersion:4,clean:true,reconnectPeriod:0,connectTimeout:7000,queueQoSZero:false});password='';
-  c.on('error',err=>{
+ function manualConnect(){
+  if(client||loading)return;
+  paused=false;
+  attempt=0;
+  controlNotice='';
+  const useSaved=canRemember&&profileMatches&&savedProfile?.autoId&&profileName.trim()===savedName&&!password;
+  connect(useSaved?savedProfile:null);
+ }
+ async function connect(restored){
+  if(client||loading||paused)return;
+  error='';notice='';extendedNotice='';profileNotice='';broker='connecting';loading=true;
+  const e=++epoch;
+  let secret=password;
+  password='';
+  try{
+   opts=discovery?classicDiscoveryOptions(url,prefix):classicOptions(url,prefix,id);
+   activeScope=normalizeClassicProfile({name:'session',url,prefix,id,username:user,discovery});
+   const stored=profiles.find(p=>p.name===savedName);
+   fleet=sameClassicScope(stored,activeScope)?seedClassicFleet(stored):emptyClassicFleet();
+   selected=discovery?(fleet.has(selected)?selected:[...fleet.keys()][0]||''):opts.id;
+   if(!discovery&&!fleet.has(opts.id))fleet.set(opts.id,{data:emptyClassic(),lastSeen:null});
+   const mqtt=await import('mqtt');
    if(e!==epoch)return;
-   if(err.code===4||err.code===5)return fail('Брокер отклонил вход. Проверьте пользователя, пароль и права доступа.');
-   fail(broker==='online'?'Связь с брокером прервана. Подключитесь заново.':'Не удалось подключиться. Проверьте адрес WebSocket и доступность брокера.');
-  });
-  c.on('close',()=>{if(e===epoch)fail(broker==='online'?'Связь с брокером прервана. Подключитесь заново.':'Соединение закрыто до подтверждения MQTT. Проверьте адрес WebSocket и параметры входа.')});
+   if(restored){
+    try{
+     if(!sameClassicScope(restored,activeScope))throw Error();
+     secret=await readLogin(localStorage,restored);
+    }catch{
+     if(e===epoch){
+      paused=true;
+      fail('Автовход недоступен. Проверьте профиль и введите пароль заново.');
+      forgetLogin(restored);
+     }
+     return;
+    }
+    if(e!==epoch)return;
+   }
+   const c=client=mqtt.connect(opts.endpoint,{username:activeScope.username||undefined,password:secret||undefined,clientId:'iotm-classic-'+crypto.randomUUID(),protocolVersion:4,clean:true,reconnectPeriod:0,connectTimeout:7000,queueQoSZero:false});
+   function interrupted(message){
+    const saved=profiles.find(p=>p.name===savedName);
+    const again=autoWanted&&saved?.autoId&&sameClassicScope(saved,activeScope)&&(ready||restored)?saved:null;
+    fail(message,again);
+   }
+   c.on('error',err=>{
+    if(e!==epoch)return;
+    if(err.code===4||err.code===5){
+     paused=true;
+     if(restored)forgetLogin(restored);
+     return fail('Брокер отклонил вход. Проверьте пользователя, пароль и права доступа.');
+    }
+    interrupted(broker==='online'?'Связь с брокером прервана.':'Не удалось подключиться. Проверьте адрес WebSocket и доступность брокера.');
+   });
+   c.on('close',()=>{if(e===epoch)interrupted(broker==='online'?'Связь с брокером прервана.':'Соединение закрыто до подтверждения MQTT. Проверьте адрес WebSocket и параметры входа.')});
   c.on('message',(topic,bytes,packet)=>{if(e!==epoch||broker!=='online')return;
    const event=discovery?classicDiscoveryPacket(opts,topic,bytes,packet.retain):(()=>{const p=classicPacket(opts,topic,bytes,packet.retain);return p?{device:opts.id,packet:p}:null})();
    if(!event)return;const p=event.packet;
@@ -153,17 +265,55 @@
     else if(classicControlObserved(p,pending.value,pending.id,pending.mode)){trace('control_observation',{kind:'mqtt_status'});finishControl('confirmed','Состояние '+pending.id+' подтверждено через MQTT: '+pending.value);}
    }
   });
-  c.on('connect',()=>{if(e!==epoch)return;broker='online';c.subscribe(opts.topics,{qos:0},(err,grants)=>{if(e!==epoch)return;if(err||!grants||grants.length!==opts.topics.length||grants.some(g=>g.qos>=128))return fail('Брокер отклонил подписки. Проверьте ACL.');const start=()=>{if(e!==epoch)return;ready=true;loading=false;showDashboard();refresh();autoProbe=setInterval(()=>{
-   fleet=tickClassicHeartbeat(fleet);
-   if(pending&&['suspect','stale','offline'].includes(fleet.get(pending.device)?.data.state))finishControl('unknown','Связь с контроллером потеряна. Результат неизвестен.');
-   if(Date.now()>=nextProbeAt&&classicNeedsProbe(fleet))refresh(true);
-  },1000);};
-  // Optional Extended subscription: a legacy ACL must not prevent Classic use.
-  c.subscribe(opts.extendedTopics,{qos:0},(err2,g)=>{if(e!==epoch)return;if(err2||!g||g.length!==opts.extendedTopics.length||g.some(x=>x.qos>=128))extendedNotice='Extended: подписки недоступны. Используется Classic.';start();});});});
+  async function start(){
+   if(e!==epoch)return;
+   if(!restored&&autoWanted&&canRemember){
+    const name=profileName.trim();
+    if(name)await enroll({...activeScope,name},secret,e);
+    else profileNotice='Для автовхода укажите имя профиля и подключитесь снова.';
+   }
+   secret='';
+   if(e!==epoch)return;
+   clearTimeout(handshake);
+   attempt=0;
+   ready=true;
+   loading=false;
+   showDashboard();
+   refresh(false,true);
+   autoProbe=setInterval(()=>{
+    fleet=tickClassicHeartbeat(fleet);
+    if(pending&&['suspect','stale','offline'].includes(fleet.get(pending.device)?.data.state))
+     finishControl('unknown','Связь с контроллером потеряна. Результат неизвестен.');
+    if(Date.now()>=nextProbeAt&&classicNeedsProbe(fleet))refresh(true);
+   },1000);
+  }
+  c.on('connect',()=>{
+   if(e!==epoch)return;
+   broker='online';
+   handshake=setTimeout(()=>{
+    if(e===epoch&&!ready)interrupted('Не получено подтверждение подключения MQTT.');
+   },12000);
+   c.subscribe(opts.topics,{qos:0},(err,grants)=>{
+    if(e!==epoch)return;
+    if(err&&!c.connected)return interrupted('Связь прервана во время подписки.');
+    if(err||!grants||grants.length!==opts.topics.length||grants.some(g=>g.qos>=128)){
+     paused=true;
+     return fail('Брокер отклонил подписки. Проверьте ACL.');
+    }
+    // Optional Extended subscription: a legacy ACL must not prevent Classic use.
+    c.subscribe(opts.extendedTopics,{qos:0},(err2,g)=>{
+     if(e!==epoch)return;
+     if(!c.connected)return interrupted('Связь прервана во время подписки.');
+     if(err2||!g||g.length!==opts.extendedTopics.length||g.some(x=>x.qos>=128))
+      extendedNotice='Extended: подписки недоступны. Используется Classic.';
+     start();
+    });
+   });
+  });
  }catch(e2){if(e===epoch)fail(e2.message||'Ошибка подключения');}}
- function refresh(automatic=false){
+ function refresh(automatic=false,initial=false){
   if(!ready||!client?.connected||loading||pending)return;
-  if(!automatic){requiresRefresh=false;controlNotice='';}
+  if(!automatic&&!initial){requiresRefresh=false;controlNotice='';}
   clearTimeout(timer);error='';loading=true;
   fleet=beginClassicProbe(fleet);
   const round={startedAt:Date.now(),responded:new Set(),layoutStarted:new Set(),chartStarted:new Set()};probe=round;nextProbeAt=round.startedAt+CLASSIC_PROBE_INTERVAL;
@@ -213,21 +363,30 @@
  <LocalDashboard bind:menu={lanMenu} bind:connected={lanReady} bind:connectionOpen={lanOpen} onBack={switchView}/>
 {:else}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if retry}<p class="notice" role="status">Следующая попытка через {retrySeconds} с. <button on:click={stop}>Остановить</button></p>{/if}
 <div id="connection-settings" hidden={ready&&!connectionOpen}>
 <Panel title="Прямое подключение MQTT">
 {#if !client&&!loading}<p>Проверьте профиль, введите пароль, если он нужен, и нажмите «Подключить».</p>{/if}
 <div class="setting-row"><label>Сохранённый профиль <select value={savedName} disabled={!!client||loading} on:change={e=>chooseProfile(e.currentTarget.value)}><option value="">— выберите —</option>{#each profiles as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select></label></div>
-<label class="setting-row">Имя профиля<input bind:value={profileName} maxlength="80"/></label>
-<button type="button" on:click={saveConnection}>Сохранить профиль</button> <button type="button" disabled={!!client||loading||!savedName} on:click={removeProfile}>Удалить профиль</button>
-<form on:submit|preventDefault={connect}>
+<label class="setting-row">Имя профиля<input bind:value={profileName} disabled={loading&&!ready} maxlength="80"/></label>
+<button type="button" disabled={loading&&!ready} on:click={saveConnection}>Сохранить профиль</button> <button type="button" disabled={!!client||loading||!savedName} on:click={removeProfile}>Удалить профиль</button>
+<form on:submit|preventDefault={manualConnect}>
 <label class="setting-row">Адрес MQTT WebSocket<input bind:value={url} disabled={!!client||loading} required/></label>
 <label class="setting-row">MQTT-префикс<input bind:value={prefix} disabled={!!client||loading} required/></label>
 <label><input type="checkbox" bind:checked={discovery} disabled={!!client||loading}/> Обнаруживать все доступные контроллеры</label>
 {#if !discovery}<label class="setting-row">ID контроллера<input bind:value={id} disabled={!!client||loading} required/></label>{/if}
 <label class="setting-row">Пользователь<input bind:value={user} disabled={!!client||loading}/></label>
 <label class="setting-row">Пароль<input type="password" bind:value={password} disabled={!!client||loading} autocomplete="current-password"/></label>
-<button disabled={!!client||loading}>Подключить</button> <button type="button" disabled={!client&&!loading} on:click={disconnect}>Отключить</button>
-</form><p class="hint">Для удалённого брокера необходим WSS. В профиле этого браузера хранятся адрес, пользователь, список устройств и последнее имя из свежей публикации /info с временем получения. Пароль не сохраняется; при новом подключении его нужно ввести снова. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
+{#if canRemember}
+ {#if savedProfile?.autoId&&profileMatches&&profileName.trim()===savedName}
+  <p>Автовход включён для этого профиля. <button type="button" disabled={loading&&!ready} on:click={()=>{autoWanted=false;forgetLogin(savedProfile)}}>Отключить автовход</button></p>
+ {:else if !ready}
+  <label class="auto"><input type="checkbox" bind:checked={autoWanted} disabled={loading}/> Подключаться автоматически</label>
+  {#if autoWanted}<p class="hint">После успешного входа этот браузер запомнит профиль и пароль. Включайте только на своём устройстве.</p>{/if}
+ {/if}
+{/if}
+<button disabled={!!client||loading}>Подключить</button> <button type="button" disabled={!client&&!loading} on:click={stop}>Отключить</button>
+</form><p class="hint">Для удалённого брокера необходим WSS. В профиле этого браузера хранятся адрес, пользователь, список устройств и последнее имя из свежей публикации /info с временем получения. Без автовхода пароль нужно вводить при каждом подключении. Для локального теста используйте отдельную учётную запись с ограниченным ACL.</p>
 <p class="hint">HELLO рассылается всем устройствам с этим префиксом. Права на управление виджетами определяет ACL брокера.</p>
 </Panel>
 </div>
@@ -321,6 +480,7 @@
 {/if}
 </main>
 <style>
+ .auto{display:flex;gap:6px;align-items:center;min-height:44px}
  .connection-toggle{min-height:40px;margin-left:auto}
  button[aria-expanded=true]{background:#116964;border-color:#116964;color:white}
  .overview{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px 14px;background:white;border:1px solid #dce4e9;border-radius:8px;margin-bottom:12px}

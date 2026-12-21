@@ -1,6 +1,6 @@
 import {compareItems} from './config.js';
 import {previewPanel} from './configDraft.js';
-import {dashboardItems,displayRow,ordered,validCaption,validOrder} from './displayOrder.js';
+import {dashboardItems,displayRow,mergeOrder,ordered,validCaption,validOrder} from './displayOrder.js';
 
 // Match the live layout once, before editing. Only the safe preview fields
 // survive this step. A chart's generated date has no separate weight.
@@ -38,7 +38,7 @@ function weight(input){
  return n===0&&/[1-9]/.test(value.split(/e/i)[0])?null:n;
 }
 
-export function reviewOrder(source,edits,fields=new Map(),savedOrder=[]){
+export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=null){
  const invalid=new Set(),invalidText=new Set(),changes=[],overrides=new Map();
  const rows=source.rows.map(original=>{
   const row=displayRow(original,fields);
@@ -50,7 +50,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[]){
    changes.push({id:row.id,field:prop,before:original[prop],after:row[prop]});
   }
   if(Object.keys(patch).length>1)overrides.set(row.id,patch);
-  if(!edits.has(row.id))return row;
+  if(!edits.has(row.id)||(members&&!members.has(row.id)))return row;
   const order=weight(edits.get(row.id));
   if(order===null){invalid.add(row.id);return row}
   if(order!==row.order)changes.push({id:row.id,before:row.order,after:order});
@@ -58,6 +58,15 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[]){
  });
  const result={invalid,invalidText,changes,overrides};
  if(invalid.size||invalidText.size)return {...result,ids:null};
+ // Freeze the original slots, including other tabs and hidden rows. Moving
+ // an item to a new tab while editing must not remove it from this draft.
+ if(members){
+  const base=ordered(source.rows,savedOrder).map(row=>row.id);
+  if(!changes.some(change=>!change.field))return {...result,ids:base};
+  const selected=rows.filter(row=>members.has(row.id));
+  selected.sort((a,b)=>compareItems(a,b)||a.sourceIndex-b.sourceIndex);
+  return {...result,ids:mergeOrder(base,selected.map(row=>row.id))};
+ }
  // localRows is already sorted by the old weights. Recover config order for
  // equal weight and equal description, as the embedded stable sort does.
  rows.sort((a,b)=>compareItems(a,b)||a.sourceIndex-b.sourceIndex);

@@ -29,11 +29,14 @@ export function normalizeClassicProfile(p){
 }
 export function sameClassicScope(a,b){return !!a&&!!b&&['url','prefix','username','discovery','id'].every(k=>a[k]===b[k]);}
 export function readClassicProfiles(storage){
- try{const d=JSON.parse(storage.getItem(CLASSIC_PROFILE_KEY)||'{}');const profiles=[],seen=new Set();for(const raw of Array.isArray(d.profiles)?d.profiles.slice(0,20):[]){try{const p=normalizeClassicProfile(raw);if(!seen.has(p.name)){profiles.push(p);seen.add(p.name)}}catch{}}return {profiles,selected:seen.has(d.selected)?d.selected:''};}catch{return {profiles:[],selected:''};}
+ try{const d=JSON.parse(storage.getItem(CLASSIC_PROFILE_KEY)||'{}');const profiles=[],seen=new Set();for(const raw of Array.isArray(d.profiles)?d.profiles.slice(0,20):[]){try{const p=normalizeClassicProfile(raw);
+  if(typeof raw.autoId==='string'&&/^[0-9a-f-]{36}$/.test(raw.autoId))p.autoId=raw.autoId;
+  if(!seen.has(p.name)){profiles.push(p);seen.add(p.name)}}catch{}}return {profiles,selected:seen.has(d.selected)?d.selected:''};}catch{return {profiles:[],selected:''};}
 }
 function write(storage,d){storage.setItem(CLASSIC_PROFILE_KEY,JSON.stringify(d));return d;}
 export function saveClassicProfile(storage,raw){
  const p=normalizeClassicProfile(raw),d=readClassicProfiles(storage),old=d.profiles.find(x=>x.name===p.name);
+ if(sameClassicScope(old,p)&&old.autoId)p.autoId=old.autoId;
  // Never copy display snapshots from a form or a different connection.
  for(const device of p.devices){
   delete device.preview;
@@ -45,6 +48,15 @@ export function saveClassicProfile(storage,raw){
  if(old&&!sameClassicScope(old,p)&&raw.devices===undefined)p.devices=[];
  else if(old&&sameClassicScope(old,p)&&raw.devices===undefined)p.devices=old.devices;
  return write(storage,{profiles:[p,...d.profiles.filter(x=>x.name!==p.name)].slice(0,20),selected:p.name});
+}
+// Only reference a completed IndexedDB record. Never copy a login from a form.
+export function setClassicAutoId(storage,expected,id){
+ const state=readClassicProfiles(storage);
+ const current=state.profiles.find(p=>p.name===expected.name);
+ if(!sameClassicScope(current,expected)||current.autoId!==expected.autoId)throw Error('Профиль изменён');
+ if(id)current.autoId=id;
+ else delete current.autoId;
+ return write(storage,state);
 }
 export function selectClassicProfile(storage,name){const d=readClassicProfiles(storage);if(!d.profiles.some(p=>p.name===name))throw Error('Профиль не найден');return write(storage,{...d,selected:name});}
 export function deleteClassicProfile(storage,name){const d=readClassicProfiles(storage),profiles=d.profiles.filter(p=>p.name!==name);return write(storage,{profiles,selected:d.selected===name?'':d.selected});}

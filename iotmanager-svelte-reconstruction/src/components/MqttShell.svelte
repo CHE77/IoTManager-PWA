@@ -4,7 +4,7 @@
  import {readClassicProfiles} from '../lib/classicProfiles.js';
 
  let offline=!navigator.onLine, installPrompt, update=false, unavailable=false;
- let lastProfile=null, registration;
+ let lastProfile=null, registration, paused=false;
  function showOffline(){
   offline=true;
   try{
@@ -85,10 +85,10 @@
   {:else}
    <p>Нет сохранённых устройств. Для просмотра показателей без сети сохраните профиль MQTT и дождитесь heartbeat.</p>
   {/if}
-  <p>После восстановления сети подключитесь к брокеру заново. Проверьте результат последней команды. Автоматического повтора нет.</p>
+  <p>При включённом автовходе подключение восстановится после возврата сети. Проверьте результат последней команды. Команды не повторяются автоматически.</p>
  </main>
 {:else}
- <Classic/>
+ <Classic bind:paused/>
 {/if}
 
 <style>

@@ -186,6 +186,24 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   assert.ok(devices[1].lastName.at>0);
   assert.deepEqual(devices[1],{id,name:alias,lastName:{value:changed,at:devices[1].lastName.at}});
 
+  assert.ok(stored.profiles[0].autoId);
+  const restoredHello=once(client,'message',{signal:AbortSignal.timeout(6000)});
+  await app.command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  const [restoredTopic,restoredBody,restoredPacket]=await restoredHello;
+  assert.equal(restoredTopic,prefix);
+  assert.equal(String(restoredBody),'HELLO');
+  assert.equal(restoredPacket.retain,false);
+  await app.shows('MQTT · Подключено');
+  await app.click('Подключение');
+  await app.click('Отключить автовход');
+  await app.shows('Автовход отключён');
+  await app.click('Отключить');
+  const disabledAt=await app.evaluate('performance.timeOrigin');
+  await app.command('Page.reload');
+  await app.until('performance.timeOrigin!=='+disabledAt+'&&document.readyState==="complete"','launch without auto login');
+  await app.shows('MQTT · Не подключено');
+  assert.ok(await app.evaluate('!JSON.stringify(localStorage).includes("autoId")'));
+
   const summary = await browser.page(reader+'/');
   await primary.click('Сводка конфигурации');
   await feed.expect('starting');
@@ -469,6 +487,18 @@ async function checkCaptionDraft(page){
   assert.equal(await page.evaluate('document.querySelectorAll(".dashboard-grid .panel").length'),1);
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),afterRead);
   await page.click('Конфигуратор');
+  await page.shows('Вкладка · Балкон');
+  await page.click('Черновик панели');
+  await page.shows('Вкладка «Балкон»');
+  assert.equal(await page.evaluate('document.querySelectorAll(".order-draft .entry").length'),1);
+  await page.click('Названия и вкладки');
+  await setField('Вкладка','Двор');
+  assert.equal(await page.evaluate('document.querySelectorAll(".order-draft .entry").length'),1);
+  await page.click('Предпросмотр панели');
+  await page.until('[...document.querySelectorAll(".order-draft dialog[open] .panel")].some(p=>p.innerText.includes("Двор"))','edited tab preview');
+  await page.click('Закрыть');
+  await page.evaluate('document.querySelector(".order-draft .heading button").click()');
+  await page.until('!document.querySelector(".order-draft")','cancel tab edit');
   await page.shows('Вкладка · Балкон');
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');

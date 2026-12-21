@@ -1,19 +1,24 @@
 <script>
  import {onMount} from 'svelte';
  import {orderSource,reviewOrder,orderPreview} from '../lib/localOrderDraft.js';
- import {orderKey,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {displayRow,orderKey,ordered,saveDisplayOrder} from '../lib/displayOrder.js';
  import DraftPreview from './DraftPreview.svelte';
 
- export let snapshot,layout,order,fields,onClose;
+ export let snapshot,layout,order,fields,onClose,selected='';
+ // Membership follows the saved presentation when the dialog opens.
+ const members=selected?new Set(snapshot.rows
+  .filter(row=>(displayRow(row,fields).page||'Без вкладки')===selected)
+  .map(row=>row.id)):null;
+ const editable=ordered(snapshot.rows,order).filter(row=>!members||members.has(row.id));
  let captions=new Map(fields),editingText=false;
  $: tabs=[...new Set([...snapshot.rows.map(row=>row.page),...Array.from(captions.values(),v=>v.page)].filter(Boolean))].sort();
  let dialog,source,edits=new Map(),preview=null,error='',query='',onlyChanged=false;
  try{source=orderSource(snapshot,layout)}
  catch{error='Не удалось сопоставить элементы с панелью. Подключитесь к ESP заново.'}
- $: review=source&&reviewOrder(source,edits,captions,order);
+ $: review=source&&reviewOrder(source,edits,captions,order,members);
  $: changed=new Set(review?.changes.map(change=>change.id));
  $: term=query.trim().toLowerCase();
- $: visible=source?.rows.filter(row=>
+ $: visible=editable.filter(row=>
   (!onlyChanged||changed.has(row.id)||review.invalid.has(row.id)||review.invalidText.has(row.id))&&
   (!term||[row.id,row.label,row.page,row.subtype,captions.get(row.id)?.descr,captions.get(row.id)?.page].some(s=>s?.toLowerCase().includes(term))));
  function edit(id,value){
@@ -58,6 +63,9 @@
  </div>
  {#if source}
   <div class="body">
+   {#if selected}
+    <p>Вкладка «<bdi>{selected}</bdi>» · {editable.length} из {snapshot.rows.length}. Позиции остальных элементов сохранятся.</p>
+   {/if}
    <div class="modes">
     <button aria-pressed={!editingText} on:click={()=>editingText=false}>Порядок</button>
     <button aria-pressed={editingText} on:click={()=>editingText=true}>Названия и вкладки</button>
@@ -112,7 +120,7 @@
   </div>
   <div class="draft-footer">
    <div class="summary">
-    <span role="status">Изменено · {changed.size} из {source.rows.length}</span>
+    <span role="status">Изменено · {editable.filter(row=>changed.has(row.id)).length} из {editable.length}</span>
     <button on:click={reset} disabled={!edits.size&&captions.size===0&&fields.size===0}>Сбросить черновик</button>
    </div>
    {#if review.invalid.size}
