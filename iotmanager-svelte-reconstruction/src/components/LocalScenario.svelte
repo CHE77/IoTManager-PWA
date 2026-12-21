@@ -1,0 +1,178 @@
+<script>
+ import {onMount,onDestroy,tick} from 'svelte';
+ import {filterReferences,readLocalScenario} from '../lib/localScenario.js';
+
+ export let rows,controller,onClose;
+ let dialog,picker,editor,report,active,position=0,location,request=0,reading=false,error='';
+ let filter='all',query='',limit=40;
+ $: matches=report?filterReferences(report.entries,filter,query):[];
+ onMount(()=>dialog.showModal());
+ onDestroy(()=>{request++});
+
+ async function openFile(){
+  const file=picker.files[0];
+  picker.value='';
+  if(!file)return;
+  const token=++request;
+  report=null;
+  active=null;
+  location=null;
+  error='';
+  query='';
+  filter='all';
+  limit=40;
+  reading=true;
+  try{
+   const result=await readLocalScenario(file,rows);
+   if(token===request)report=result;
+  }catch(e){if(token===request)error=e.message}
+  finally{if(token===request)reading=false}
+ }
+
+ async function jump(hit,group=null,index=0){
+  active=group;
+  position=index;
+  location=hit;
+  await tick();
+  if(!editor||location!==hit)return;
+  editor.focus({preventScroll:true});
+  editor.setSelectionRange(hit.start,hit.end);
+  const style=getComputedStyle(editor);
+  editor.scrollTop=(hit.line-1)*parseFloat(style.lineHeight)-editor.clientHeight/3;
+  const lineStart=report.text.lastIndexOf('\n',hit.start-1)+1;
+  const prefix=report.text.slice(lineStart,hit.start);
+  const measure=document.createElement('canvas').getContext('2d');
+  if(measure){
+   measure.font=style.fontSize+' '+style.fontFamily;
+   editor.scrollLeft=measure.measureText(prefix.replaceAll('\t','    ')).width-editor.clientWidth/3;
+  }
+  editor.scrollIntoView({block:'nearest'});
+ }
+ function step(delta){
+  const index=(position+delta+active.hits.length)%active.hits.length;
+  jump(active.hits[index],active,index);
+ }
+</script>
+
+<dialog class="local-scenario" aria-labelledby="scenario-title" bind:this={dialog} on:close={onClose}>
+ <div class="heading">
+  <h2 id="scenario-title">Сценарий</h2>
+  <button on:click={()=>dialog.close()}>Закрыть</button>
+ </div>
+ <div class="body">
+  <div class="intro">
+   <span>ESP · <bdi>{controller}</bdi></span>
+   <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
+   <button class="primary" disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
+  </div>
+  {#if reading}<p role="status">Проверка привязок…</p>
+  {:else if !report}
+   <p>Выберите свой файл scenario.txt в кодировке UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
+   <p>Файл откроется только для чтения. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
+  {/if}
+  {#if error}<p role="alert" class="warning">{error}</p>{/if}
+  {#if report}
+   <div class="summary" role="status">
+    <span>Правил · {report.rules}</span><span>Ссылок · {report.references}</span>
+    <span>На ESP · {report.counts.local}</span>
+    {#if report.counts.unknown}<span class="missing">Вне ESP · {report.counts.unknown}</span>{/if}
+    {#if report.counts.event}<span>Событий · {report.counts.event}</span>{/if}
+   </div>
+   {#if !report.complete}<p class="warning" role="alert">Проверка остановлена. Показаны только разобранные ссылки.</p>{/if}
+   {#if report.issues.length}
+    <div class="issues">
+     {#each report.issues as issue}
+      <button on:click={()=>jump(issue)}>Строка {issue.line} · {issue.message}</button>
+     {/each}
+    </div>
+   {/if}
+   {#if !report.text.trim()}
+    <p>Файл сценария пуст.</p>
+   {:else}
+    <div class="workspace">
+     <div class="source">
+      <div class="nav">
+       <span aria-live="polite">{#if location}Строка {location.line}{#if active} · <bdi>{active.id}</bdi> · {position+1} из {active.hits.length}{/if}{:else}Только чтение{/if}</span>
+       {#if active?.hits.length>1}
+        <button aria-label="Предыдущая ссылка" on:click={()=>step(-1)}>↑</button>
+        <button aria-label="Следующая ссылка" on:click={()=>step(1)}>↓</button>
+       {/if}
+      </div>
+      <textarea readonly wrap="off" spellcheck="false" autocomplete="off" aria-label="Текст сценария" bind:this={editor} value={report.text}></textarea>
+     </div>
+     <div class="bindings">
+      {#if report.entries.length}
+       <div class="filters">
+        <input type="search" aria-label="Поиск привязок" placeholder="ID, имя, вкладка" bind:value={query} on:input={()=>limit=40}/>
+        <select aria-label="Тип привязки" bind:value={filter} on:change={()=>limit=40}>
+         <option value="all">Все ID</option>
+         <option value="unknown">Вне ESP</option>
+         <option value="local">На ESP</option>
+         <option value="event">События</option>
+        </select>
+       </div>
+       <div class="list">
+        {#each matches.slice(0,limit) as group (group.id)}
+         <button class="binding" class:unknown={group.kind==='unknown'} aria-pressed={active===group} on:click={()=>jump(group.hits[0],group)}>
+          <strong><bdi>{group.id}</bdi> · {group.hits.length}</strong>
+          <span>Строка {group.hits[0].line}</span>
+          {#if group.kind==='local'}
+           <small>{group.label||group.id} · {group.page} · {group.subtype}{#if group.hidden} · без виджета{/if}</small>
+          {:else}
+           <small>{group.kind==='event'?'Системное событие':'Нет на этом ESP · проверьте сетевой ID'}</small>
+          {/if}
+         </button>
+        {:else}
+         <p>Нет совпадений.</p>
+        {/each}
+        {#if matches.length>limit}<button on:click={()=>limit+=40}>Показать ещё</button>{/if}
+       </div>
+      {:else}<p>Ссылок на элементы не найдено.</p>{/if}
+     </div>
+    </div>
+    <p class="note">Выберите ID для перехода к строке. Проверка без запуска. Команды, аргументы и сетевые ID требуют ручной проверки.</p>
+   {/if}
+  {/if}
+ </div>
+</dialog>
+
+<style>
+ dialog{box-sizing:border-box;width:min(1060px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:12px;padding:0;color:#203846;overflow-wrap:anywhere}
+ dialog[open]{display:flex;flex-direction:column}
+ dialog::backdrop{background:#102b3c80}
+ .heading,.intro,.summary,.nav,.filters{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap}
+ .heading,.body{padding:12px 16px}
+ .heading{border-bottom:1px solid #dbe6e8}
+ h2{font-size:1.2rem;margin:0}
+ .body{overflow:auto}
+ .summary{justify-content:flex-start;padding:8px 0;color:#22534c;font-size:14px}
+ button,input,select,textarea{box-sizing:border-box;min-width:0;max-width:100%;margin:0;font-size:16px;border:1px solid #9db4ba;border-radius:6px;padding:7px 10px;background:white;color:#145856;min-height:42px}
+ button.primary{background:#116964;color:white}
+ input[hidden]{display:none}
+ .workspace{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}
+ .source,.bindings{display:flex;flex-direction:column;min-width:0;gap:6px}
+ .nav,.filters{min-height:42px;flex-wrap:nowrap;gap:6px}
+ .nav span{margin-right:auto;font-size:14px}
+ .nav button{min-width:42px}
+ textarea{width:100%;flex:1;resize:none;color:#203846;background:#f5f9fa;font:15px/23px monospace;white-space:pre;tab-size:4}
+ .filters input{flex:1}
+ .list{height:clamp(210px,43dvh,530px);overflow:auto}
+ .binding{width:100%;display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 8px;justify-content:space-between;text-align:left;padding:9px;border-radius:0;border:none;border-bottom:1px solid #dbe6e8}
+ .binding[aria-pressed=true]{background:#e0f2ee;box-shadow:inset 3px 0 #116964}
+ .binding small{width:100%;color:#506775}
+ .binding span,.note{font-size:14px;color:#506775}
+ .issues{overflow:auto;max-height:140px;margin-bottom:8px}
+ .issues button,.warning,.unknown,.missing{color:#864305}
+ .issues button,.warning,.unknown{background:#fff6e8}
+ .issues button{width:100%;text-align:left}
+ .note{margin:10px 0 0}
+ @media(max-width:740px){
+  .workspace{grid-template-columns:minmax(0,1fr);gap:8px}
+  .heading,.body{padding:8px 10px}
+  .binding,.intro,.summary,.note,.nav span{font-size:13px}
+  .intro button{font-size:14px}
+  textarea{flex:none;height:clamp(105px,23dvh,220px)}
+  .list{height:clamp(135px,25dvh,250px)}
+  .filters input,.filters select{padding-inline:5px}
+ }
+</style>

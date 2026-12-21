@@ -1,6 +1,7 @@
 // Static subset of src/classes/IoTScenario.cpp. No evaluation or I/O.
 // Diagnostics use textarea offsets. Repairs scan the original line endings.
 const events=new Set(['onInit','onStart','onWifi']);
+export const isScenarioEvent=id=>events.has(id);
 const binary=new Set([':=','=','+=','-=','*=','/=','|','&','==','!=','<=','>=','<','>','+','-','/','*']);
 const keywords=new Set(['if','then','else']);
 const identifier=/^[A-Za-z_][A-Za-z_0-9]*$/;
