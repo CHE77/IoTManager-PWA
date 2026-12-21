@@ -4,7 +4,7 @@
  import {displayRow,displayTab,orderKey,presentationOrder,saveDisplayOrder} from '../lib/displayOrder.js';
  import DraftPreview from './DraftPreview.svelte';
 
- export let snapshot,layout,order,fields,onClose,selected='';
+ export let snapshot,layout,order,fields,onClose,selected='',pageOrder=[];
  // Membership follows the saved presentation when the dialog opens.
  const members=selected?new Set(snapshot.rows
   .filter(row=>displayTab(displayRow(row,fields))===selected)
@@ -131,7 +131,7 @@
     <p>Изменения сохранятся только в этом браузере. Настройки ESP останутся прежними.</p>
    {/if}
    <div class="buttons">
-    <button disabled={!review.ids} on:click={()=>preview=orderPreview(source,review)} aria-haspopup="dialog">Предпросмотр панели</button>
+    <button disabled={!review.ids} on:click={()=>preview=orderPreview(source,review,pageOrder)} aria-haspopup="dialog">Предпросмотр панели</button>
     <button class="primary" disabled={!canApply} on:click={apply}>Применить в браузере</button>
    </div>
   </div>

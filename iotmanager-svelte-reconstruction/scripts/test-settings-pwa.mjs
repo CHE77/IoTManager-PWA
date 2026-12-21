@@ -166,6 +166,8 @@ async function scenario(browser,appUrl,owner,reader,feed,client,ws) {
   await app.click('Сведения');
   await checkOverview(app);
   await checkTabMenu(app,'Сад','third');
+  await checkPageOrder(app,['Дом','Сад']);
+  await resetPageOrder(app,['Дом','Сад']);
   await chooseTab(app,'Дом');
   await checkTabOrder(app,['first','second']);
   await chooseTab(app,'Все вкладки');
@@ -363,6 +365,55 @@ async function checkTabOrder(page,ids){
   await page.until('!document.querySelector("dialog[open]")','applied tab order');
 }
 
+const menuLabels=page=>page.evaluate('[...document.querySelectorAll(".tab-dialog[open] nav button")].map(b=>b.innerText.trim())');
+async function closeDrawer(page){
+  await page.evaluate('document.querySelector(".tab-dialog[open] .shade").click()');
+  await page.until('!document.querySelector(".tab-dialog[open]")','drawer closed');
+}
+async function openPageOrder(page){
+  await page.click('Порядок вкладок');
+  await page.until('document.querySelector(".tab-dialog dialog[open] li")','page order editor');
+}
+async function resetPageOrder(page,expected){
+  await page.evaluate('document.querySelector("header .menu-toggle").click()');
+  await openPageOrder(page);
+  await page.click('Сбросить');
+  assert.deepEqual(await menuLabels(page),['Все вкладки',...expected]);
+  await closeDrawer(page);
+}
+async function checkPageOrder(page,expected){
+  const state=()=>page.evaluate('JSON.stringify(Object.entries(localStorage).filter(([key])=>key.startsWith("iotm.order.")))');
+  const before=await state();
+  const grid=()=>page.evaluate('[...document.querySelectorAll(".dashboard-grid .panel h2")].map(h=>h.innerText)');
+  assert.deepEqual(await grid(),expected);
+  await page.evaluate('document.querySelector("header .menu-toggle").click()');
+  await page.until('document.querySelector(".tab-dialog[open] .drawer")?.getBoundingClientRect().left===0','drawer opened');
+  const move=async()=>{
+    await openPageOrder(page);
+    assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".tab-dialog dialog[open] li strong")].map(n=>n.innerText)'),expected);
+    await page.evaluate('document.querySelectorAll(".tab-dialog dialog[open] li")[1].querySelector("button").click()');
+  };
+  await move();
+  await page.command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await page.command('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await page.until('!document.querySelector(".tab-dialog dialog[open]")','escape only closes editor');
+  assert.deepEqual(await menuLabels(page),['Все вкладки',...expected]);
+  await move();
+  await page.click('Сравнить');
+  await page.until('document.querySelector(".tab-dialog tr.changed")','tab comparison');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".tab-dialog[open] .drawer,.tab-dialog dialog[open],.tab-dialog dialog[open] .list")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  assert.deepEqual(await grid(),expected);
+  await page.click('Применить');
+  const reversed=expected.slice().reverse();
+  assert.deepEqual(await menuLabels(page),['Все вкладки',...reversed]);
+  await closeDrawer(page);
+  assert.deepEqual(await grid(),reversed);
+  assert.equal(await state(),before);
+}
+
 async function checkTabMenu(page,tab,widget) {
   const open=async()=>{
     await page.evaluate('document.querySelector("header .menu-toggle").click()');
@@ -501,11 +552,21 @@ async function checkCaptionDraft(page){
   await page.click('Панель');
   await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
   await checkTabMenu(page,'Дом','B');
+  await checkPageOrder(page,['Балкон','Дом']);
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
   await chooseTab(page,'Дом');
   await page.click('Конфигуратор');
   await page.shows('Вкладка · Дом');
   await page.shows('Элементы · 2 из 3');
+  await page.evaluate('document.querySelector("header .menu-toggle").click()');
+  assert.deepEqual(await menuLabels(page),['Все вкладки','Дом','Балкон']);
+  await closeDrawer(page);
+  await page.click('Черновик панели');
+  await page.click('Предпросмотр панели');
+  await page.until('document.querySelector(".order-draft dialog[open] .panel h2")?.innerText==="Дом"','draft preview respects page order');
+  await page.click('Закрыть');
+  await page.evaluate('document.querySelector(".order-draft .heading button").click()');
+  await page.until('!document.querySelector(".order-draft")','unchanged tab preview');
   const afterRead=await page.evaluate('sent.filter(x=>x!=="/pi")');
   const savedOrder=()=>page.evaluate('JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith("iotm.order.v1."))))');
   const saved=await savedOrder();

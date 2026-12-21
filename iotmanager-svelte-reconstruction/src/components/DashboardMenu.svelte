@@ -1,6 +1,10 @@
 <script>
  import {onDestroy,tick} from 'svelte';
- export let pages,selected,onSelect;
+ import DisplayOrder from './DisplayOrder.svelte';
+ import {pageOrderKey} from '../lib/displayOrder.js';
+
+ export let pages,selected,onSelect,storageKey,pageOrder=[];
+ $: entries=pages.map(id=>({id}));
  let dialog,drawer,animation,closing=false;
  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
  function slide(out){
@@ -34,9 +38,12 @@
   }
  }
  function escape(event){
-  if(!dialog.open||event.key!=='Escape')return;
+  if(!dialog.open||event.key!=='Escape'||event.defaultPrevented)return;
   event.preventDefault();
-  close();
+  if(event.repeat)return;
+  const editor=dialog.querySelector('dialog[open]');
+  if(editor)editor.close();
+  else close();
  }
  onDestroy(()=>animation?.cancel());
 </script>
@@ -51,6 +58,7 @@
     <button type="button" aria-current={selected===page?'page':undefined} on:click={()=>close(page)}><bdi>{page}</bdi></button>
    {/each}
   </nav>
+  <DisplayOrder tabs items={entries} storageKey={pageOrderKey(storageKey)} bind:order={pageOrder}/>
  </div>
  <button class="shade" type="button" aria-label="Закрыть список вкладок" tabindex="-1" on:click={()=>close()}></button>
 </dialog>
@@ -60,11 +68,12 @@
  .tab-dialog[open]{display:flex}
  .tab-dialog::backdrop{background:#17263866}
  .drawer{display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;width:min(280px,82vw);background:#eceff1;color:#374151;box-shadow:2px 0 12px #0003;padding-bottom:env(safe-area-inset-bottom)}
- .title{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:calc(6px + env(safe-area-inset-top)) 8px 6px 18px;background:#fff;border-bottom:1px solid #cfd8dc}
+ .drawer :global(.tab-order){position:sticky;bottom:0;flex-shrink:0;margin-top:auto;border:0;border-top:1px solid #cfd8dc;border-radius:0;background:white;font-weight:600}
+ .title{z-index:1;position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:calc(6px + env(safe-area-inset-top)) 8px 6px 18px;background:#fff;border-bottom:1px solid #cfd8dc}
  .title button{width:44px;font-size:26px}
  nav{display:flex;flex-direction:column;gap:2px;padding:8px 0}
  button{background:transparent;color:inherit;border:none;border-radius:0;height:auto;min-height:44px}
- nav button{text-align:left;padding:12px 18px;white-space:normal;overflow-wrap:anywhere;font-size:16px;line-height:1.35;scroll-margin-top:64px}
+ nav button{text-align:left;padding:12px 18px;white-space:normal;overflow-wrap:anywhere;font-size:16px;line-height:1.35;scroll-margin:64px 0 58px}
  nav button:hover,nav button[aria-current=page]{background:#cfd8dc}
  nav button[aria-current=page]{box-shadow:inset 4px 0 #116964;color:#115e59}
  .shade,.shade:hover{flex:1;min-width:0;background:transparent;padding:0}

@@ -1,6 +1,6 @@
 import {compareItems} from './config.js';
 import {previewPanel} from './configDraft.js';
-import {dashboardItems,displayRow,mergeOrder,ordered,presentationOrder,validCaption,validOrder} from './displayOrder.js';
+import {dashboardItems,displayRow,mergeOrder,ordered,orderedPages,presentationOrder,validCaption,validOrder} from './displayOrder.js';
 
 // Match the live layout once, before editing. Only the safe preview fields
 // survive this step. A chart's generated date has no separate weight.
@@ -75,7 +75,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
  return {...result,ids:sorted.map(row=>row.id)};
 }
 
-export function orderPreview({original},review){
+export function orderPreview({original},review,pageOrder=[]){
  if(!review.ids)throw Error('Исправьте значения порядка.');
  const pages=new Map();
  for(const group of original.pages){
@@ -89,7 +89,7 @@ export function orderPreview({original},review){
  }
  return {original,draft:{
   count:original.count,
-  pages:[...pages.keys()].sort().map(name=>({name,rows:ordered(pages.get(name),review.ids)})),
+  pages:orderedPages(pages.keys(),pageOrder).map(name=>({name,rows:ordered(pages.get(name),review.ids)})),
   hidden:ordered(original.hidden,review.ids,id=>id)
  }};
 }

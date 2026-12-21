@@ -15,6 +15,15 @@ export function orderKey(mode,root,profile) {
  return 'iotm.order.v1.'+JSON.stringify(key);
 }
 
+// Keep page names separate from item IDs, including when a name equals an ID.
+export function pageOrderKey(itemKey){
+ return itemKey?'iotm.tabs.v1.'+itemKey:'';
+}
+
+export function orderedPages(names,preference=[]){
+ return ordered([...new Set(names)].sort(),preference,name=>name);
+}
+
 export function layoutRoot(layout){
  const roots=new Set(layout.map(w=>String(w.topic||'').split('/').slice(0,-1).join('/')));
  return roots.size===1?[...roots][0]:'';

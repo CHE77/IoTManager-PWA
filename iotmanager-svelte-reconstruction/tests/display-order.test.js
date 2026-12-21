@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderKey,layoutRoot,validOrder,ordered,mergeOrder,dashboardItems,tabOrder,presentationOrder} from '../src/lib/displayOrder.js';
+import {orderKey,pageOrderKey,orderedPages,layoutRoot,validOrder,ordered,mergeOrder,dashboardItems,tabOrder,presentationOrder} from '../src/lib/displayOrder.js';
 
 test('display order belongs to one endpoint, principal, prefix and controller',()=>{
  const profile={url:'wss://example.invalid/mqtt',username:'reader',password:'unused'};
@@ -86,4 +86,25 @@ test('tab order keeps a chart date attached and refuses to discard excess pendin
  assert.deepEqual(order,['a','c']);
  assert.equal(ordered(items,order)[1].date,date);
  assert.throws(()=>tabOrder(items,Array.from({length:1024},(_,i)=>String(i)),'Дом',['a','c']));
+});
+
+test('page order follows the controller scope independently of item IDs',()=>{
+ const profile={url:'wss://example.invalid/mqtt',username:'reader'};
+ const key=orderKey('classic','/test/unit',profile);
+ const pages=pageOrderKey(key);
+ assert.notEqual(pages,key);
+ assert.equal(pageOrderKey(''),'');
+ assert.notEqual(pages,pageOrderKey(orderKey('classic','/test/unit2',profile)));
+ assert.notEqual(pages,pageOrderKey(orderKey('classic','/test/unit',{...profile,username:'owner'})));
+ assert.notEqual(pages,pageOrderKey(orderKey('esp','/test/unit')));
+ assert.equal(pageOrderKey(orderKey('esp','/test/unit')),pageOrderKey(orderKey('esp-proxy','/test/unit')));
+});
+
+test('page order ignores missing tabs and appends new ones without losing hidden slots',()=>{
+ const saved=Object.freeze(['Сад','Кухня','Дом']);
+ const live=Object.freeze(['Дом','Сад','Дом','Ящик','Балкон']);
+ assert.deepEqual(orderedPages(live,saved),['Сад','Дом','Балкон','Ящик']);
+ const updated=mergeOrder(saved,['Дом','Сад']);
+ assert.deepEqual(orderedPages(['Дом','Кухня','Сад'],updated),['Дом','Кухня','Сад']);
+ assert.deepEqual(orderedPages(live,[]),['Балкон','Дом','Сад','Ящик']);
 });

@@ -1,7 +1,9 @@
 <script>
  import {tick} from 'svelte';
- import {displayTab,presentationOrder,tabOrder,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
+ import {displayTab,orderedPages,presentationOrder,tabOrder,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
  export let items,order=[],storageKey='',grouped=false,selected='';
+ export let tabs=false,pageOrder=[];
+ $: title=tabs?'Порядок вкладок':'Порядок элементов';
  let initial=[],comparing=false,list;
  let loaded='',dialog,editing=null,error='',notice='',source='';
  $: ids=items.map(item=>item.id);
@@ -11,7 +13,7 @@
   order=readPresentation(storageKey).ids;
   error='';
  }
- $: signature=JSON.stringify([storageKey,selected,items.map(x=>[x.id,x.page])]);
+ $: signature=JSON.stringify([storageKey,selected,pageOrder,items.map(x=>[x.id,x.page])]);
  $: if(editing&&signature!==source)dialog.close();
  function start(){
   source=signature;
@@ -30,7 +32,7 @@
    if(!byPage.has(row.page))byPage.set(row.page,[]);
    byPage.get(row.page).push(row);
   }
-  return [...byPage.keys()].sort().map(page=>({page,rows:byPage.get(page)}));
+  return orderedPages(byPage.keys(),pageOrder).map(page=>({page,rows:byPage.get(page)}));
  }
  async function move(rows,i,j,event){
   const a=editing.indexOf(rows[i]),b=editing.indexOf(rows[j]);
@@ -62,17 +64,18 @@
  }
 </script>
 {#if sortable}
- {#if !validOrder(ids)}<p role="status">Для изменения порядка нужны уникальные ID длиной до 128 символов.</p>{/if}
- {#if order.length}<p class="custom">{selected?'«Сбросить» вернёт исходный порядок только на этой вкладке.':'Задан свой порядок. «Сбросить» отменит ручную сортировку.'}</p>{/if}
- <button type="button" class="arrange" disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">Порядок элементов</button>
+ {#if !validOrder(ids)}<p role="status">{tabs?'Допустимо до 1024 вкладок с названиями длиной до 128 символов.':'Для изменения порядка нужны уникальные ID длиной до 128 символов.'}</p>{/if}
+ {#if !tabs&&order.length}<p class="custom">{selected?'«Сбросить» вернёт исходный порядок только на этой вкладке.':'Задан свой порядок. «Сбросить» отменит ручную сортировку.'}</p>{/if}
+ <button type="button" class:arrange={!tabs} class:tab-order={tabs} disabled={!validOrder(ids)} on:click={start} aria-haspopup="dialog">{title}</button>
 {/if}
-<dialog bind:this={dialog} aria-label="Порядок элементов" on:close={event=>{if(!event.currentTarget.open)editing=null}}>
+<dialog bind:this={dialog} aria-label={title} on:close={event=>{if(!event.currentTarget.open)editing=null}}>
  {#if editing}
   <div class="heading">
    <div class="title">
-    <h2>Порядок элементов</h2>
+    <h2>{title}</h2>
     <button type="button" aria-pressed={comparing} on:click={compare}>{comparing?'Изменить':'Сравнить'}</button>
    </div>
+   {#if tabs}<p class="scope">«Все вкладки» всегда в начале. «Сбросить» вернёт порядок по названию.</p>{/if}
    {#if selected}<p class="scope">Вкладка «<bdi>{selected}</bdi>» · {editing.length}</p>{/if}
    <p>{storageKey?'Сохранится в этом браузере для выбранного контроллера.':'Действует до закрытия сеанса.'} Конфигурация устройства не изменится.</p>
    <span role="status">{notice}</span>

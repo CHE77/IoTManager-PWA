@@ -1,6 +1,6 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
- import {displayTab,presentationOrder,orderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {displayTab,presentationOrder,orderedPages,orderKey,pageOrderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
  import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
@@ -8,7 +8,8 @@
 
  export let transport,layout,address;
  export let onBusy,selected='',menu=null;
- let visibility='all',tools;
+ let visibility='all',tools,pageOrder=[];
+ $: storageKey=snapshot?orderKey('esp',snapshot.root):'';
  async function choose(page){
   selected=page;
   await tick();
@@ -27,14 +28,16 @@
  function resetView(){
   if(!confirm('Вернуть названия, вкладки и порядок с ESP?'))return;
   try{
-   saveDisplayOrder(orderKey('esp',snapshot.root),[],new Map());
+   saveDisplayOrder(pageOrderKey(storageKey),[]);
+   pageOrder=[];
+   saveDisplayOrder(storageKey,[],new Map());
    fields=new Map();
    order=[];
    error='';
   }catch{error='Не удалось сбросить настройки браузера.'}
  }
  $: term=query.trim().toLowerCase();
- $: pages=[...new Set(shown.map(displayTab))].sort();
+ $: pages=orderedPages(shown.map(displayTab),pageOrder);
  $: if(snapshot&&selected&&!pages.includes(selected))selected='';
  $: rows=presentationOrder(shown,order).filter(row=>
   (!selected||displayTab(row)===selected)&&
@@ -88,7 +91,7 @@
    </form>
    {#if user.includes(':')}<p role="alert">Логин не должен содержать двоеточие.</p>{/if}
   {:else if snapshot}
-   {#if pages.length}<DashboardMenu bind:this={menu} {pages} {selected} onSelect={choose}/>{/if}
+   {#if pages.length}<DashboardMenu bind:this={menu} bind:pageOrder {storageKey} {pages} {selected} onSelect={choose}/>{/if}
    <div class="tools summary" tabindex="-1" role="group" aria-label="Элементы контроллера" bind:this={tools}>
     <bdi>{snapshot.id}</bdi>
     <span role="status">Элементы · {rows.length} из {snapshot.rows.length}</span>
@@ -108,12 +111,12 @@
     {#if snapshot.rows.length}
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
-    {#if fields.size}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
-    <DisplayOrder items={shown} {selected} bind:order storageKey={orderKey('esp',snapshot.root)}/>
+    {#if fields.size||pageOrder.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
+    <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
    </div>
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
    {#if draftOpen}
-    <LocalOrderDraft {selected} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
+    <LocalOrderDraft {selected} {pageOrder} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}
    {#if rows.length}
     <div class="head" aria-hidden="true"><span>Элемент</span><span>Модуль</span><span>Вкладка</span><span>Виджет</span><span>Порядок</span></div>
