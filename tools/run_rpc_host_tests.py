@@ -18,14 +18,15 @@ CPP = (
     'local_settings_recovery', 'local_settings_recovery_backend', 'local_settings_littlefs',
     'rpc_settings_snapshot', 'rpc_settings_session', 'rpc_mqtt_delivery', 'rpc_settings_protocol',
     'rpc_settings_channel', 'rpc_settings_selftest', 'rpc_rename_lab', 'rpc_config_manifest', 'rpc_catalog',
-    'rpc_bindings',
+    'rpc_bindings', 'local_scenario_littlefs',
 )
 PYTHON = ('rpc_keyring', 'rpc_session_vectors')
 E2_BACKENDS = ('local_settings_recovery_backend', 'rpc_settings_snapshot', 'rpc_settings_session',
                'rpc_mqtt_delivery', 'rpc_settings_protocol', 'rpc_settings_channel',
                'rpc_settings_selftest', 'rpc_rename_lab', 'rpc_config_manifest', 'rpc_catalog', 'rpc_bindings')
+LITTLEFS = ('local_settings_littlefs', 'local_scenario_littlefs')
 CRYPTO = {'rpc_key_proof', 'rpc_session_keys', 'local_settings_recovery',
-          'local_settings_littlefs', *E2_BACKENDS}
+          *LITTLEFS, *E2_BACKENDS}
 BACKENDS = ('local_settings_backend', *E2_BACKENDS)
 
 
@@ -73,11 +74,13 @@ def main():
     core = Path(os.environ.get('PLATFORMIO_CORE_DIR', Path.home() / '.platformio'))
     sdk = core / 'packages' / 'framework-arduinoespressif8266@3.30002.0'
     lfs = Path(os.environ.get('LITTLEFS_SRC', sdk / 'libraries/LittleFS/lib/littlefs'))
-    if 'local_settings_littlefs' in suites and not (lfs / 'lfs.c').is_file():
+    for test in LITTLEFS:
+        if test not in suites or (lfs / 'lfs.c').is_file():
+            continue
         if args.case or 'LITTLEFS_SRC' in os.environ:
             parser.error('set LITTLEFS_SRC to the directory containing lfs.c and lfs_util.c')
-        print('SKIP local_settings_littlefs: set LITTLEFS_SRC to the SDK LittleFS sources')
-        suites.remove('local_settings_littlefs')
+        print(f'SKIP {test}: set LITTLEFS_SRC to the SDK LittleFS sources')
+        suites.remove(test)
     flags = ['-std=c++11', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
              '-I' + str(root / 'include')]
     sanitize = [] if args.no_sanitizers else [
@@ -120,7 +123,7 @@ def main():
                         out = str(Path(work) / (name + variant))
                         cmd = [os.environ.get('CXX', 'g++'), *extra_flags, *flags,
                                str(source / (name + '_test.cpp')), '-o', out]
-                        if name == 'local_settings_littlefs':
+                        if name in LITTLEFS:
                             cmd += ['-I' + str(lfs), *littlefs_objects(lfs, work, sanitize)]
                         if name == 'rpc_mqtt_delivery':
                             mqtt_flags = ['-DESP8266=1', '-I' + str(source / 'mqtt_fakes'),
