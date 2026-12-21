@@ -1,6 +1,6 @@
 import {compareItems} from './config.js';
 import {previewPanel} from './configDraft.js';
-import {dashboardItems,displayRow,mergeOrder,ordered,orderedPages,presentationOrder,validCaption,validOrder} from './displayOrder.js';
+import {dashboardItems,displayRow,displayTab,mergeOrder,ordered,orderedPages,presentationOrder,validCaption,validOrder} from './displayOrder.js';
 
 // Match the live layout once, before editing. Only the safe preview fields
 // survive this step. A chart's generated date has no separate weight.
@@ -30,6 +30,37 @@ export function orderSource(snapshot,layout){
  return {rows,original:previewPanel(rows,widgets)};
 }
 
+export function planTabRename(source,fields,pageOrder,selected,next){
+ const shown=source.rows.map(row=>displayRow(row,fields));
+ const names=orderedPages(shown.map(displayTab),pageOrder);
+ const affected=shown.filter(row=>displayTab(row)===selected);
+ const position=names.indexOf(selected)+1;
+ const reject=issue=>({affected,position,issue});
+ if(!position)return reject('Вкладка больше не существует.');
+ if(!next)return reject('Введите название вкладки.');
+ if(next===selected)return reject('');
+ if(!validCaption(next))return reject('Проверьте длину, пробелы по краям и специальные символы.');
+ if(next==='Все вкладки'||next==='Без вкладки')return reject('Это название используется в меню.');
+ if(names.includes(next))return reject('Вкладка с таким названием уже есть.');
+ // Materialize default positions too. Retain slots for temporarily absent
+ // tabs, except a stale slot with the requested new name.
+ const pages=[...new Set([...pageOrder.filter(name=>name!==next),...names])]
+  .map(name=>name===selected?next:name);
+ if(!validOrder(pages))return reject('Не удалось сохранить позиции вкладок.');
+ const overrides=new Map(fields);
+ for(const [index,row] of source.rows.entries()){
+  if(displayTab(shown[index])!==selected)continue;
+  const saved=fields.get(row.id);
+  const patch=saved?.widget===row.widget?{...saved}:{widget:row.widget};
+  if(row.page===next)delete patch.page;
+  else patch.page=next;
+  if(patch.page===undefined&&patch.descr===undefined)overrides.delete(row.id);
+  else overrides.set(row.id,patch);
+ }
+ if(!validOrder([...overrides.keys()]))return reject('Превышен лимит настроек элементов.');
+ return {affected,position,pages,overrides};
+}
+
 function weight(input){
  const value=String(input).trim().replace(',','.');
  if(!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value))return null;
@@ -44,7 +75,7 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
   const row=displayRow(original,fields);
   const patch={widget:row.widget};
   for(const prop of ['descr','page']){
-   if(row[prop]===original[prop]||(!row.widget&&prop==='page'))continue;
+   if(row[prop]===original[prop])continue;
    if(!validCaption(row[prop]))invalidText.add(row.id);
    patch[prop]=row[prop];
    changes.push({id:row.id,field:prop,before:original[prop],after:row[prop]});
@@ -75,12 +106,14 @@ export function reviewOrder(source,edits,fields=new Map(),savedOrder=[],members=
  return {...result,ids:sorted.map(row=>row.id)};
 }
 
-export function orderPreview({original},review,pageOrder=[]){
+export function orderPreview({original,rows},review,pageOrder=[]){
  if(!review.ids)throw Error('Исправьте значения порядка.');
+ const types=new Map(rows.map(row=>[row.id,row.widget]));
  const pages=new Map();
  for(const group of original.pages){
   for(const row of group.rows){
-   const patch=review.overrides.get(row.id);
+   const saved=review.overrides.get(row.id);
+   const patch=saved?.widget===types.get(row.id)?saved:undefined;
    const name=(patch?.page??group.name)||'Без вкладки';
    if(!pages.has(name))pages.set(name,[]);
    const widget=patch?.descr===undefined?row.widget:{...row.widget,descr:patch.descr};

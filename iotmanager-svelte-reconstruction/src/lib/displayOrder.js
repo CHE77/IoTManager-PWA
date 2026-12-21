@@ -58,15 +58,33 @@ export function readPresentation(key){
    }
    fields.set(f.id,patch);
   }
-  return {ids:data.ids,fields};
+  return validOrder(data.pages)?{ids:data.ids,fields,pages:data.pages}:{ids:data.ids,fields};
  }catch{return empty}
 }
 
-export function saveDisplayOrder(key,ids,fields=readPresentation(key).fields){
- if(!key||!validOrder(ids))throw Error('Invalid display order');
- if(fields.size){
+// A tab rename changes both the row patches and the tab positions. From
+// that point on, keep them together so a failed write cannot split them.
+export function readPageOrder(key){
+ return readPresentation(key).pages??readPresentation(pageOrderKey(key)).ids;
+}
+
+export function savePageOrder(key,pages){
+ const state=readPresentation(key);
+ if(state.pages===undefined)saveDisplayOrder(pageOrderKey(key),pages);
+ else saveDisplayOrder(key,state.ids,state.fields,pages);
+}
+
+export function saveDisplayOrder(key,ids,fields,pages){
+ if(pages===undefined){
+  const saved=readPresentation(key);
+  fields??=saved.fields;
+  pages=saved.pages;
+ }
+ if(!key||!validOrder(ids)||(pages!==undefined&&!validOrder(pages))||!validOrder([...fields.keys()]))
+  throw Error('Invalid display order');
+ if(fields.size||pages!==undefined){
   const values=Array.from(fields,([id,{widget,descr,page}])=>({id,widget,descr,page}));
-  localStorage.setItem(key,JSON.stringify({ids,fields:values}));
+  localStorage.setItem(key,JSON.stringify({ids,fields:values,pages}));
  }else if(ids.length)localStorage.setItem(key,JSON.stringify(ids));
  else localStorage.removeItem(key);
 }

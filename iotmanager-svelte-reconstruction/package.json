@@ -1,6 +1,6 @@
 {
   "name": "iotmanager-svelte-reconstruction",
-  "version": "0.15.2-beta.1-client.22",
+  "version": "0.15.2-beta.1-client.23",
   "private": true,
   "type": "module",
   "scripts": {

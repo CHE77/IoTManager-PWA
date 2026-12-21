@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {displayLayout,displayRow,readPresentation,saveDisplayOrder} from '../src/lib/displayOrder.js';
+import {displayLayout,displayRow,readPageOrder,readPresentation,saveDisplayOrder,savePageOrder} from '../src/lib/displayOrder.js';
 import {localRows} from '../src/lib/localConfig.js';
-import {orderSource,orderPreview,reviewOrder} from '../src/lib/localOrderDraft.js';
+import {orderSource,orderPreview,planTabRename,reviewOrder} from '../src/lib/localOrderDraft.js';
 
 function fixture(){
  const root='/local/test';
@@ -153,4 +153,67 @@ test('tab drafts reorder only their original slots and retain other pages and hi
  assert.deepEqual(orderPreview(source,review).draft.pages[1].rows.map(row=>row.widget.topic),['switch','graph','graph-date']);
  assert.deepEqual(reviewOrder(source,new Map(),fields,before,members).ids,before);
  assert.deepEqual(reviewOrder(source,new Map([['graph','-7']]),fields,[],members).ids,['aux','graph','switch','value']);
+});
+
+test('tab rename follows effective membership, including hidden rows and chart dates',()=>{
+ const {snapshot,layout}=fixture();
+ const source=orderSource(snapshot,layout);
+ const fields=new Map([
+  ['aux',{widget:'',page:'Дом'}],
+  ['graph',{widget:'trend',descr:'Мой график'}],
+  ['value',{widget:'text',page:'Сад'}]
+ ]);
+ const plan=planTabRename(source,fields,['Сад','Старая','Дом'],'Дом','Балкон');
+ assert.deepEqual(plan.affected.map(row=>row.id),['aux','graph']);
+ assert.deepEqual(plan.pages,['Сад','Старая','Балкон']);
+ assert.equal(plan.position,2);
+ assert.deepEqual(plan.overrides.get('graph'),{widget:'trend',descr:'Мой график',page:'Балкон'});
+ assert.equal(plan.overrides.get('aux').page,'Балкон');
+ assert.deepEqual(plan.overrides.get('value'),fields.get('value'));
+ assert.deepEqual(reviewOrder(source,new Map(),plan.overrides).overrides,plan.overrides);
+ const rendered=displayLayout(layout,plan.overrides);
+ assert.deepEqual(rendered.filter(w=>w.page==='Балкон').map(w=>w.topic),['/local/test/graph','/local/test/graph-date']);
+ assert.equal(layout[0].page,'Дом');
+ assert.equal(fields.get('aux').page,'Дом');
+ assert.deepEqual(planTabRename(source,plan.overrides,plan.pages,'Балкон','Дом').overrides,fields);
+});
+
+test('tab rename preserves default position, rejects merges and allows renaming the unassigned group',()=>{
+ const {snapshot,layout}=fixture();
+ const source=orderSource(snapshot,layout);
+ const rename=name=>planTabRename(source,new Map(),[],'Дом',name);
+ for(const name of ['','Дом','Сад','Все вкладки','Без вкладки',' Зал','Зал ','а'.repeat(49),'x\ny']){
+  assert.equal(rename(name).overrides,undefined);
+ }
+ assert.deepEqual(rename('Я').pages,['Без вкладки','Я','Сад']);
+ const stale=new Map([['switch',{widget:'text',page:'Дом'}]]);
+ const review=planTabRename(source,stale,[],'Дом','Я');
+ const preview=orderPreview(source,{...review,ids:[]},review.pages);
+ assert.deepEqual(preview.draft.pages.map(p=>p.name),['Я','Сад']);
+ const hidden=planTabRename(source,new Map(),['Кладовая','Сад'],'Без вкладки','Кладовая');
+ assert.deepEqual(hidden.pages,['Сад','Кладовая','Дом']);
+ assert.deepEqual(hidden.overrides.get('aux'),{widget:'',page:'Кладовая'});
+});
+
+test('renamed tab positions and item patches commit together and survive independent sorts',t=>{
+ const store=new Map();
+ globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+ t.after(()=>delete globalThis.localStorage);
+ const fields=new Map([['a',{widget:'text',page:'Зал'}]]);
+ saveDisplayOrder('key',['x','a']);
+ savePageOrder('key',['Дом','Сад']);
+ const {setItem}=localStorage;
+ localStorage.setItem=()=>{throw Error('quota')};
+ assert.throws(()=>saveDisplayOrder('key',['x','a'],fields,['Зал','Сад']),/quota/);
+ assert.deepEqual(readPageOrder('key'),['Дом','Сад']);
+ assert.equal(readPresentation('key').fields.size,0);
+ localStorage.setItem=setItem;
+ saveDisplayOrder('key',['x','a'],fields,['Зал','Сад']);
+ saveDisplayOrder('key',['a','x']);
+ assert.deepEqual(readPageOrder('key'),['Зал','Сад']);
+ savePageOrder('key',['Сад','Зал']);
+ assert.deepEqual(readPresentation('key'),{ids:['a','x'],fields,pages:['Сад','Зал']});
+ savePageOrder('key',[]);
+ assert.deepEqual(readPageOrder('key'),[]);
+ assert.deepEqual(readPresentation('key').fields,fields);
 });

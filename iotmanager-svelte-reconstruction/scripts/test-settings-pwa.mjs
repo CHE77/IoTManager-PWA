@@ -522,6 +522,51 @@ async function checkLocalFilters(page){
   assert.equal(await state(),before);
 }
 
+async function checkTabRename(page,savedOrder,saved){
+  const setName=value=>page.evaluate('(()=>{const input=document.querySelector(".tab-rename input");input.value='+JSON.stringify(value)+';input.dispatchEvent(new Event("input"))})()');
+  const filter=value=>page.evaluate('(()=>{const s=document.querySelector(".filters select");s.value='+JSON.stringify(value)+';s.dispatchEvent(new Event("change"))})()');
+  await filter('widget');
+  await page.shows('Элементы · 1 из 3');
+  await page.click('Переименовать вкладку');
+  await page.until('document.querySelectorAll(".tab-rename li").length===2','include filtered rows');
+  await setName('Балкон');
+  await page.shows('Вкладка с таким названием уже есть.');
+  assert.ok(await page.evaluate('document.querySelector(".tab-rename .primary").disabled'));
+  await setName('Зал');
+  await page.evaluate('document.querySelector(".tab-rename .actions button").click()');
+  await page.until('!document.querySelector(".tab-rename")','cancel rename');
+  assert.deepEqual(await savedOrder(),saved);
+  await page.click('Переименовать вкладку');
+  await setName('Зал');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".tab-rename[open],.tab-rename ul")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('Предпросмотр панели');
+  await page.until('document.querySelector(".tab-rename dialog[open] .panel h2")?.innerText==="Зал"','new name in place');
+  await page.click('Исходная панель');
+  await page.until('document.querySelector(".tab-rename dialog[open] .panel h2")?.innerText==="Дом"','current local presentation');
+  await page.click('Закрыть');
+  assert.deepEqual(await savedOrder(),saved);
+  await page.evaluate('window.writeSetting=Storage.prototype.setItem;Storage.prototype.setItem=()=>{throw Error("quota")}');
+  await page.click('Применить в браузере');
+  await page.shows('Не удалось сохранить изменения в браузере.');
+  assert.deepEqual(await savedOrder(),saved);
+  await page.evaluate('Storage.prototype.setItem=window.writeSetting;delete window.writeSetting');
+  await page.click('Применить в браузере');
+  await page.shows('Вкладка · Зал');
+  await filter('all');
+  await page.shows('Элементы · 2 из 3');
+  const result=await savedOrder();
+  assert.deepEqual(result.ids,saved.ids);
+  assert.deepEqual(result.pages,['Зал','Балкон']);
+  assert.deepEqual(result.fields.filter(f=>f.page==='Зал').map(f=>f.id).sort(),['b','hidden']);
+  await page.evaluate('document.querySelector("header .menu-toggle").click()');
+  assert.deepEqual(await menuLabels(page),['Все вкладки','Зал','Балкон']);
+  await closeDrawer(page);
+  console.log('LAN tab rename passed: filters, collision, cancel, comparison, positions and active selection');
+}
+
 async function checkCaptionDraft(page){
   const setField=(name,value)=>page.evaluate(`(()=>{
     const el=document.querySelector('.captions input[aria-label="'+${JSON.stringify(name)}+' a"]');
@@ -575,14 +620,21 @@ async function checkCaptionDraft(page){
   await page.click('Порядок элементов');
   await page.click('Сбросить');
   assert.deepEqual(await savedOrder(),saved);
+  await checkTabRename(page,savedOrder,saved);
+  await page.click('Панель');
+  await page.until('document.querySelector(".dashboard-grid .panel h2")?.innerText==="Зал"&&document.querySelector(".dashboard-grid .widget strong")?.innerText.trim()==="44"','renamed tab binding');
   await chooseTab(page,'Балкон');
+  await page.click('Конфигуратор');
+  await page.shows('Вкладка · Балкон');
+  const afterRenameRead=await page.evaluate('sent.filter(x=>x!=="/pi")');
+  assert.deepEqual(afterRenameRead,[...afterRead,'/config']);
   assert.ok(await page.evaluate('!document.querySelector(".local-config .arrange")'));
   await page.shows('Элементы · 1 из 3');
   assert.equal(await page.evaluate('document.querySelector(".local-config li strong").innerText'),'Датчик <1>');
   await page.click('Панель');
   await page.until('document.querySelector(".dashboard-grid .widget strong")?.innerText.trim()==="23"','selected tab data');
   assert.equal(await page.evaluate('document.querySelectorAll(".dashboard-grid .panel").length'),1);
-  assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),afterRead);
+  assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),afterRenameRead);
   await page.click('Конфигуратор');
   await page.shows('Вкладка · Балкон');
   await page.click('Черновик панели');
@@ -602,7 +654,7 @@ async function checkCaptionDraft(page){
   await page.click('Вернуть вид ESP');
   await page.until('document.querySelector(".local-config li strong")?.innerText==="B"','restored ESP view');
   await page.shows('Элементы · 3 из 3');
-  assert.ok(await page.evaluate('!JSON.stringify(localStorage).includes("Балкон")'));
+  assert.ok(await page.evaluate('!JSON.stringify(localStorage).includes("Балкон")&&!JSON.stringify(localStorage).includes("Зал")'));
   assert.ok(await page.evaluate('!document.querySelector(".filters span")'));
   console.log('LAN captions passed: validation, comparison, shared names and tabs, value binding, refresh and reset');
 }

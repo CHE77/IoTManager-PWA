@@ -1,9 +1,10 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
- import {displayTab,presentationOrder,orderedPages,orderKey,pageOrderKey,readPresentation,displayRow,saveDisplayOrder} from '../lib/displayOrder.js';
+ import {displayTab,presentationOrder,orderedPages,orderKey,pageOrderKey,readPresentation,displayRow} from '../lib/displayOrder.js';
  import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
+ import LocalTabRename from './LocalTabRename.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
@@ -23,14 +24,21 @@
  }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
- let fields=new Map();
+ let fields=new Map(),renaming=false;
+ function renamed(plan,name){
+  fields=plan.overrides;
+  pageOrder=plan.pages;
+  selected=name;
+  renaming=false;
+  error='';
+ }
  $: shown=(snapshot?.rows??[]).map(row=>displayRow(row,fields));
  function resetView(){
   if(!confirm('Вернуть названия, вкладки и порядок с ESP?'))return;
   try{
-   saveDisplayOrder(pageOrderKey(storageKey),[]);
+   localStorage.removeItem(pageOrderKey(storageKey));
+   localStorage.removeItem(storageKey);
    pageOrder=[];
-   saveDisplayOrder(storageKey,[],new Map());
    fields=new Map();
    order=[];
    error='';
@@ -111,10 +119,14 @@
     {#if snapshot.rows.length}
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
+    {#if selected}<button aria-haspopup="dialog" on:click={()=>renaming=true}>Переименовать вкладку</button>{/if}
     {#if fields.size||pageOrder.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
    </div>
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
+   {#if renaming}
+    <LocalTabRename {selected} {snapshot} {layout} {storageKey} {order} {pageOrder} {fields} onClose={()=>renaming=false} onApply={renamed}/>
+   {/if}
    {#if draftOpen}
     <LocalOrderDraft {selected} {pageOrder} {snapshot} {layout} bind:fields bind:order onClose={()=>draftOpen=false}/>
    {/if}

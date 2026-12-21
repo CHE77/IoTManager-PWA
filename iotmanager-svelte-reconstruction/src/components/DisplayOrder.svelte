@@ -1,6 +1,6 @@
 <script>
  import {tick} from 'svelte';
- import {displayTab,orderedPages,presentationOrder,tabOrder,validOrder,mergeOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
+ import {displayTab,orderedPages,presentationOrder,tabOrder,validOrder,mergeOrder,readPageOrder,savePageOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
  export let items,order=[],storageKey='',grouped=false,selected='';
  export let tabs=false,pageOrder=[];
  $: title=tabs?'Порядок вкладок':'Порядок элементов';
@@ -10,7 +10,7 @@
  $: sortable=selected?items.filter(row=>displayTab(row)===selected).length>1:order.length>0||ids.length>1;
  $: if(loaded!==storageKey){
   loaded=storageKey;
-  order=readPresentation(storageKey).ids;
+  order=tabs?readPageOrder(storageKey):readPresentation(storageKey).ids;
   error='';
  }
  $: signature=JSON.stringify([storageKey,selected,pageOrder,items.map(x=>[x.id,x.page])]);
@@ -57,7 +57,10 @@
   try{
    const next=selected?tabOrder(items,order,selected,reset?null:moved)
     :reset?[]:mergeOrder(order,moved);
-   if(storageKey)saveDisplayOrder(storageKey,next);
+   if(storageKey){
+    if(tabs)savePageOrder(storageKey,next);
+    else saveDisplayOrder(storageKey,next);
+   }
    order=next;
   }catch{error='Не удалось сохранить порядок в браузере.';return}
   dialog.close();

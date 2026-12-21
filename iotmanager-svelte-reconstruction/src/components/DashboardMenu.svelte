@@ -1,7 +1,6 @@
 <script>
  import {onDestroy,tick} from 'svelte';
  import DisplayOrder from './DisplayOrder.svelte';
- import {pageOrderKey} from '../lib/displayOrder.js';
 
  export let pages,selected,onSelect,storageKey,pageOrder=[];
  $: entries=pages.map(id=>({id}));
@@ -58,7 +57,7 @@
     <button type="button" aria-current={selected===page?'page':undefined} on:click={()=>close(page)}><bdi>{page}</bdi></button>
    {/each}
   </nav>
-  <DisplayOrder tabs items={entries} storageKey={pageOrderKey(storageKey)} bind:order={pageOrder}/>
+  <DisplayOrder tabs items={entries} {storageKey} bind:order={pageOrder}/>
  </div>
  <button class="shade" type="button" aria-label="Закрыть список вкладок" tabindex="-1" on:click={()=>close()}></button>
 </dialog>
