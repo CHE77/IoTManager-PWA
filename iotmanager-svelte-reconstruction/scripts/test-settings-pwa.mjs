@@ -739,20 +739,77 @@ async function checkLocalScenario(page){
   assert.ok(await page.evaluate('document.querySelector(".local-scenario .replace").disabled'));
   await page.evaluate('document.querySelector(".local-scenario .issues button").click()');
   assert.equal((await selection())[0],'hidden');
+  const scenarioAction=selector=>page.evaluate('document.querySelector(".local-scenario '+selector+'").click()');
+  const compareReady=()=>page.until('document.querySelector(".local-scenario .compare")?.disabled===false','draft reviewed');
+  const setDraft=async text=>{
+    await page.evaluate('(()=>{const t=document.querySelector(".local-scenario textarea");t.focus();t.select()})()');
+    await page.command('Input.insertText',{text});
+  };
+  const discard=accept=>page.evaluate('(()=>{const old=window.confirm;let asked=false;try{window.confirm=()=>{asked=true;return '+accept+'};document.querySelector(".local-scenario .discard").click();return asked}finally{window.confirm=old}})()');
+  await scenarioAction('.edit');
+  await page.shows('Черновик сценария');
+  assert.ok(await page.evaluate('document.querySelector(".local-scenario .compare").disabled'));
+  await scenarioAction('.issues button');
+  assert.deepEqual(await selection(),['hidden','if a then b=1\nif b '.length,false]);
+  await page.command('Input.insertText',{text:'then hidden'});
+  await compareReady();
+  await page.shows('Ошибок разбора нет');
+  const repaired='if a then b=1\nif b then hidden=2';
+  const editorValue=()=>page.evaluate('document.querySelector(".local-scenario textarea").value');
+  assert.equal(await editorValue(),repaired);
+  const unloadBlocked=()=>page.evaluate('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))');
+  assert.ok(await unloadBlocked());
+  await page.command('Input.dispatchKeyEvent',{type:'keyDown',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:2});
+  await page.command('Input.dispatchKeyEvent',{type:'keyUp',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:2});
+  assert.equal(await editorValue(),'if a then b=1\nif b hidden=2');
+  assert.equal(await unloadBlocked(),false);
+  await setDraft('if a then b=1\nif b then');
+  assert.ok(await page.evaluate('document.querySelector(".local-scenario .compare").disabled'));
+  await page.shows('Проверка остановлена.');
+  await setDraft(repaired+'\nif remote then a=1');
+  await compareReady();
+  await page.shows('Вне ESP · 1');
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:730,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".local-scenario[open],.local-scenario .body,.local-scenario .intro")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await scenarioAction('.compare');
+  await page.shows('Сравнение с исходником');
+  await page.shows('Проверьте сетевые привязки.');
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".scenario-copy code")].map(n=>n.textContent)'),['if b hidden=2','if b then hidden=2\nif remote then a=1']);
+  await closeCopy();
+  assert.equal(await discard(false),true);
+  assert.equal(await editorValue(),repaired+'\nif remote then a=1');
+  assert.equal(await discard(true),true);
+  assert.equal(await editorValue(),'if a then b=1\nif b hidden=2');
+  assert.equal((await selection())[2],true);
+  assert.equal(await unloadBlocked(),false);
   await load('bad\0text');
   await page.shows('Выберите текстовый файл сценария');
   assert.ok(await page.evaluate('!document.querySelector(".local-scenario textarea")'));
   await load('');
   await page.shows('Файл сценария пуст.');
+  await scenarioAction('.edit');
+  assert.equal(await discard(false),false);
   await page.click('Закрыть');
   await page.until('!document.querySelector(".local-scenario")','scenario closed');
   await page.click('Сценарий');
   await page.shows('Открыть scenario.txt');
   assert.ok(await page.evaluate('!document.querySelector(".local-scenario textarea,.local-scenario .summary")'));
+  await page.click('Создать сценарий');
+  await setDraft('if onStart then log("<b>текст</b>")');
+  await compareReady();
+  await scenarioAction('.compare');
+  await page.shows('Добавлено');
+  assert.ok(await page.evaluate('!document.querySelector(".scenario-copy .before,.scenario-copy b")'));
+  assert.equal(await page.evaluate('document.querySelector(".scenario-copy .after code").textContent'),'if onStart then log("<b>текст</b>")');
+  await closeCopy();
+  assert.equal(await discard(true),true);
+  assert.ok(await page.evaluate('!document.querySelector(".local-scenario textarea")'));
   await page.click('Закрыть');
   await page.until('!document.querySelector(".local-scenario")','scenario cleared');
   assert.equal(await state(),before);
-  console.log('LAN scenario passed: all tabs, local labels, unknown references, line jumps, invalidation, no writes or requests');
+  console.log('LAN scenario passed: references, copy, create, repair, live diagnostics, comparison, discard, no writes or requests');
 }
 
 async function checkConfigCopy(page){

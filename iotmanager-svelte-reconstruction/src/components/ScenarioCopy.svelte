@@ -3,12 +3,12 @@
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
  import {planScenarioCopy,scenarioTargets} from '../lib/scenarioCopy.js';
 
- export let report,rows,active,onClose;
+ export let report,rows,active,onClose,editPreview=null;
  const sources=report.entries.filter(group=>canRenameReference(group.id));
  const counts=new Map(sources.map(group=>[group.id,group.hits.length]));
  const targets=scenarioTargets(rows);
- let from=counts.has(active?.id)?active.id:sources[0].id;
- let dialog,body,preview,error='',limit=30,replacements=new Map();
+ let from=counts.has(active?.id)?active.id:sources[0]?.id;
+ let dialog,body,preview=editPreview,error='',limit=30,replacements=new Map();
  onMount(()=>dialog.showModal());
 
  function choose(to,id=from){
@@ -34,19 +34,32 @@
 </script>
 
 <dialog class="scenario-copy" aria-labelledby="copy-title" bind:this={dialog} on:close={onClose}>
- <h2 id="copy-title">{preview?'Проверка замен':'Замена ID в копии'}</h2>
+ <h2 id="copy-title">{editPreview?'Сравнение с исходником':preview?'Проверка замен':'Замена ID в копии'}</h2>
  <div class="content" bind:this={body}>
   {#if preview}
-   <p role="status">Заменено ссылок · {preview.count} · Изменено строк · {preview.changes.length}</p>
-   {#if preview.merged.length}
+   {#if editPreview}
+    <p role="status">Изменено фрагментов · {preview.changes.length}</p>
+    {#if report.counts.unknown}<p class="warning">ID вне ESP · {report.counts.unknown}. Проверьте сетевые привязки.</p>{/if}
+   {:else}
+    <p role="status">Заменено ссылок · {preview.count} · Изменено строк · {preview.changes.length}</p>
+   {/if}
+   {#if preview.merged?.length}
     <p class="warning">Ссылки на разные элементы объединятся. Проверьте ID <bdi>{preview.merged.join(', ')}</bdi>.</p>
    {/if}
    <p>Проверьте команды и аргументы. Скачивание сохранит отдельный файл. На ESP ничего не отправится.</p>
    {#each preview.changes.slice(0,limit) as change}
     <section>
-     <strong>Строка {change.line}</strong>
-     <div class="before"><span>Было</span><code>{change.before}</code></div>
-     <div class="after"><span>Станет</span><code>{change.after}</code></div>
+     {#if editPreview}
+      <strong>{change.before===null?'Добавлено':change.after===null?'Удалено':'Изменено'}</strong>
+     {:else}
+      <strong>Строка {change.line}</strong>
+     {/if}
+     {#if change.before!==null}
+      <div class="before"><span>Было {change.beforeLine??''}</span><code>{change.before||'⏎'}</code></div>
+     {/if}
+     {#if change.after!==null}
+      <div class="after"><span>Станет {change.afterLine??''}</span><code>{change.after||'⏎'}</code></div>
+     {/if}
     </section>
    {/each}
    {#if preview.changes.length>limit}<button on:click={()=>limit+=30}>Показать ещё</button>{/if}
@@ -80,9 +93,9 @@
   {/if}
  </div>
  <div class="actions">
-  <button on:click={()=>dialog.close()}>Отмена</button>
+  <button on:click={()=>dialog.close()}>{editPreview?'К редактированию':'Отмена'}</button>
   {#if preview}
-   <button on:click={()=>{preview=null;dialog.scrollTop=body.scrollTop=0}}>Назад</button>
+   {#if !editPreview}<button on:click={()=>{preview=null;dialog.scrollTop=body.scrollTop=0}}>Назад</button>{/if}
    <button class="primary download" on:click={download}>Скачать scenario-edited.txt</button>
   {:else}
    <button class="primary" disabled={!replacements.size} on:click={compare}>Сравнить</button>
@@ -110,7 +123,7 @@
  .before,.after{padding:6px 8px;margin-top:3px;display:flex;gap:10px}
  .before{background:#fff0ea}
  .after{background:#e0f2ee}
- span{flex:0 0 52px;font-size:14px}
+ span{flex:0 0 82px;font-size:14px}
  code{white-space:pre-wrap;tab-size:4;font-size:15px;min-width:0}
  @media(max-width:540px){
   .fields{grid-template-columns:minmax(0,1fr)}

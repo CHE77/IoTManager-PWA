@@ -1,6 +1,7 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
- import {filterReferences,readLocalScenario} from '../lib/localScenario.js';
+ import {filterReferences,inspectScenario,readLocalScenario} from '../lib/localScenario.js';
+ import {planScenarioEdit} from '../lib/scenarioEdit.js';
 
  import ScenarioCopy from './ScenarioCopy.svelte';
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
@@ -8,9 +9,69 @@
  export let rows,controller,onClose;
  let dialog,picker,editor,report,active,position=0,location,request=0,reading=false,error='';
  let filter='all',query='',limit=40,copying=false;
+ let editing=false,source,draft='',timer,pending=false,editPreview=null;
+ $: changed=editing&&draft!==(source?.text??'');
  $: matches=report?filterReferences(report.entries,filter,query):[];
  onMount(()=>dialog.showModal());
- onDestroy(()=>{request++});
+ onDestroy(()=>{request++;clearTimeout(timer)});
+
+ function warnBeforeUnload(event){
+  if(!changed)return;
+  event.preventDefault();
+  event.returnValue=true;
+ }
+
+ function resetSelection(){
+  active=null;
+  location=null;
+  error='';
+  query='';
+  filter='all';
+  limit=40;
+ }
+
+ async function startEditing(){
+  source=report;
+  draft=source?.text??'';
+  if(!report)report=inspectScenario('',rows);
+  error='';
+  editing=true;
+  await tick();
+  editor?.focus();
+ }
+ function updateDraft(value){
+  draft=value;
+  active=null;
+  location=null;
+  error='';
+  pending=true;
+  clearTimeout(timer);
+  timer=setTimeout(()=>{
+   try{report=inspectScenario(draft,rows)}
+   catch(e){report=inspectScenario('',rows);error=e.message}
+   pending=false;
+  },180);
+ }
+ function finishEditing(close=false){
+  if(changed&&!confirm('Закрыть черновик? Все изменения в этом окне будут потеряны.'))return;
+  clearTimeout(timer);
+  pending=false;
+  editing=false;
+  draft='';
+  report=source;
+  source=null;
+  resetSelection();
+  if(close)dialog.close();
+ }
+ function closeWindow(){
+  if(editing)finishEditing(true);
+  else dialog.close();
+ }
+ function compare(){
+  try{
+   editPreview=planScenarioEdit(source??{original:'',text:''},report);
+  }catch(e){error=e.message}
+ }
 
  async function openFile(){
   const file=picker.files[0];
@@ -19,12 +80,7 @@
   const token=++request;
   copying=false;
   report=null;
-  active=null;
-  location=null;
-  error='';
-  query='';
-  filter='all';
-  limit=40;
+  resetSelection();
   reading=true;
   try{
    const result=await readLocalScenario(file,rows);
@@ -58,55 +114,67 @@
  }
 </script>
 
-<dialog class="local-scenario" aria-labelledby="scenario-title" bind:this={dialog} on:close={onClose}>
+<svelte:window on:beforeunload={warnBeforeUnload}/>
+
+<dialog class="local-scenario" aria-labelledby="scenario-title" bind:this={dialog} on:close={onClose} on:cancel|preventDefault={closeWindow}>
  <div class="heading">
-  <h2 id="scenario-title">Сценарий</h2>
-  <button on:click={()=>dialog.close()}>Закрыть</button>
+  <h2 id="scenario-title">{editing?'Черновик сценария':'Сценарий'}</h2>
+  <button on:click={closeWindow}>Закрыть</button>
  </div>
  <div class="body">
   <div class="intro">
    <span>ESP · <bdi>{controller}</bdi></span>
-   <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
-   <button class="primary" disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
-   {#if report?.entries.some(group=>canRenameReference(group.id))}
-    <button class="replace" disabled={!report.complete||report.issues.length>0} on:click={()=>copying=true}>Заменить ID</button>
+   {#if editing}
+    <button class="discard" on:click={()=>finishEditing()}>Отменить правки</button>
+    <button class="primary compare" disabled={!changed||pending||!!error||!draft.trim()||report.issues.length>0||!report.complete} on:click={compare}>Сравнить</button>
+   {:else}
+    <input hidden type="file" accept=".txt,text/plain" bind:this={picker} on:change={openFile}/>
+    <button class="primary" disabled={reading} on:click={()=>picker.click()}>{report?'Сменить файл':'Открыть scenario.txt'}</button>
+    <button class="edit" disabled={reading} on:click={startEditing}>{report?'Редактировать':'Создать сценарий'}</button>
+    {#if report?.entries.some(group=>canRenameReference(group.id))}
+     <button class="replace" disabled={!report.complete||report.issues.length>0} on:click={()=>copying=true}>Заменить ID</button>
+    {/if}
    {/if}
   </div>
   {#if reading}<p role="status">Проверка привязок…</p>
   {:else if !report}
    <p>Выберите свой файл scenario.txt в кодировке UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
-   <p>Замены ID можно скачать отдельным файлом. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
+   <p>Создайте сценарий с нуля или отредактируйте копию файла. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
   {/if}
   {#if error}<p role="alert" class="warning">{error}</p>{/if}
   {#if report}
-   <div class="summary" role="status">
-    <span>Правил · {report.rules}</span><span>Ссылок · {report.references}</span>
-    <span>На ESP · {report.counts.local}</span>
-    {#if report.counts.unknown}<span class="missing">Вне ESP · {report.counts.unknown}</span>{/if}
-    {#if report.counts.event}<span>Событий · {report.counts.event}</span>{/if}
+   <div class="summary" class:editing role="status">
+    {#if pending}<span>Проверка…</span>
+    {:else if !error}
+     <span>Правил · {report.rules}</span><span>Ссылок · {report.references}</span>
+     <span>На ESP · {report.counts.local}</span>
+     {#if report.counts.unknown}<span class="missing">Вне ESP · {report.counts.unknown}</span>{/if}
+     {#if report.counts.event}<span>Событий · {report.counts.event}</span>{/if}
+     {#if editing&&!report.issues.length&&draft.trim()}<span>Ошибок разбора нет</span>{/if}
+    {/if}
    </div>
-   {#if !report.complete}<p class="warning" role="alert">Проверка остановлена. Показаны только разобранные ссылки.</p>{/if}
-   {#if report.issues.length}
-    <p class="warning">Замена ID доступна после устранения ошибок в файле.</p>
+   {#if !pending&&!report.complete}<p class="warning" role="alert">Проверка остановлена. Показаны только разобранные ссылки.</p>{/if}
+   {#if !pending&&report.issues.length}
+    {#if !editing}<p class="warning">Замена ID доступна после устранения ошибок в файле.</p>{/if}
     <div class="issues">
      {#each report.issues as issue}
       <button on:click={()=>jump(issue)}>Строка {issue.line} · {issue.message}</button>
      {/each}
     </div>
    {/if}
-   {#if !report.text.trim()}
+   {#if !editing&&!report.text.trim()}
     <p>Файл сценария пуст.</p>
    {:else}
     <div class="workspace">
      <div class="source">
       <div class="nav">
-       <span aria-live="polite">{#if location}Строка {location.line}{#if active} · <bdi>{active.id}</bdi> · {position+1} из {active.hits.length}{/if}{:else}Только чтение{/if}</span>
+       <span aria-live="polite">{#if location}Строка {location.line}{#if active} · <bdi>{active.id}</bdi> · {position+1} из {active.hits.length}{/if}{:else if editing}{changed?'Есть изменения':'Редактирование'}{:else}Только чтение{/if}</span>
        {#if active?.hits.length>1}
         <button aria-label="Предыдущая ссылка" on:click={()=>step(-1)}>↑</button>
         <button aria-label="Следующая ссылка" on:click={()=>step(1)}>↓</button>
        {/if}
       </div>
-      <textarea readonly wrap="off" spellcheck="false" autocomplete="off" aria-label="Текст сценария" bind:this={editor} value={report.text}></textarea>
+      <textarea readonly={!editing} wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Текст сценария" placeholder="Введите сценарий" bind:this={editor} value={editing?draft:report.text} on:input={event=>updateDraft(event.currentTarget.value)}></textarea>
      </div>
      <div class="bindings">
       {#if report.entries.length}
@@ -121,7 +189,7 @@
        </div>
        <div class="list">
         {#each matches.slice(0,limit) as group (group.id)}
-         <button class="binding" class:unknown={group.kind==='unknown'} aria-pressed={active===group} on:click={()=>jump(group.hits[0],group)}>
+         <button class="binding" disabled={pending} class:unknown={group.kind==='unknown'} aria-pressed={active===group} on:click={()=>jump(group.hits[0],group)}>
           <strong><bdi>{group.id}</bdi> · {group.hits.length}</strong>
           <span>Строка {group.hits[0].line}</span>
           {#if group.kind==='local'}
@@ -138,12 +206,12 @@
       {:else}<p>Ссылок на элементы не найдено.</p>{/if}
      </div>
     </div>
-    <p class="note">Выберите ID для перехода к строке. Проверка без запуска. Команды, аргументы и сетевые ID требуют ручной проверки.</p>
+    <p class="note">{#if editing}Черновик хранится только в этом окне. Чтобы скачать копию, нажмите «Сравнить». {/if}Выберите ID для перехода к строке. Проверка без запуска. Команды, аргументы и сетевые ID требуют ручной проверки.</p>
    {/if}
   {/if}
  </div>
- {#if copying}
-  <ScenarioCopy {report} {rows} {active} onClose={()=>copying=false}/>
+ {#if copying||editPreview}
+  <ScenarioCopy {report} {rows} {active} {editPreview} onClose={()=>{copying=false;editPreview=null}}/>
  {/if}
 </dialog>
 
@@ -159,6 +227,8 @@
  .summary{justify-content:flex-start;padding:8px 0;color:#22534c;font-size:14px}
  button,input,select,textarea{box-sizing:border-box;min-width:0;max-width:100%;margin:0;font-size:16px;border:1px solid #9db4ba;border-radius:6px;padding:7px 10px;background:white;color:#145856;min-height:42px}
  button.primary{background:#116964;color:white}
+ button:disabled{opacity:.55}
+ textarea:not([readonly]){background:white;border-color:#116964;min-height:clamp(190px,40dvh,510px);font-size:16px}
  input[hidden]{display:none}
  .workspace{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}
  .source,.bindings{display:flex;flex-direction:column;min-width:0;gap:6px}
@@ -181,7 +251,9 @@
   .workspace{grid-template-columns:minmax(0,1fr);gap:8px}
   .heading,.body{padding:8px 10px}
   .binding,.intro,.summary,.note,.nav span{font-size:13px}
-  .intro button{font-size:14px}
+  h2{font-size:1rem;flex:1;min-width:0}
+  .intro button,.heading button{font-size:14px}
+  .summary.editing{min-height:46px;align-content:center}
   textarea{flex:none;height:clamp(105px,23dvh,220px)}
   .list{height:clamp(135px,25dvh,250px)}
   .filters input,.filters select{padding-inline:5px}
