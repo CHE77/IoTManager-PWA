@@ -2,10 +2,18 @@
 #include "Global.h"
 #include "classes/IoTItem.h"
 
+#ifndef IOTM_LOCAL_SCENARIO_J2
+#define IOTM_LOCAL_SCENARIO_J2 0
+#endif
+
 class IfExprAST; // Forward declaration
 
 class ExprAST {
    public:
+#if IOTM_LOCAL_SCENARIO_J2
+    virtual const IoTValue* literal() const { return nullptr; }
+    virtual bool writable() const { return false; }
+#endif
     virtual ~ExprAST();
     virtual IoTValue *exec();
     virtual int setValue(IoTValue *val, bool generateEvent);  // ret 0 - установка значения не поддерживается наследником
@@ -16,12 +24,10 @@ class ExprAST {
     virtual bool isTopLevel() const { return false; }
 };
 
-#ifndef IOTM_LOCAL_SCENARIO_J2
-#define IOTM_LOCAL_SCENARIO_J2 0
-#endif
 #if IOTM_LOCAL_SCENARIO_J2
 namespace iotm_rpc { namespace scenario {
 class Activation;
+class Bindings;
 struct CandidateInput {
     virtual int nextByte() = 0;
 };
@@ -32,6 +38,9 @@ class IoTScenario {
 #if IOTM_LOCAL_SCENARIO_J2
     friend class iotm_rpc::scenario::Activation;
     iotm_rpc::scenario::CandidateInput* _input = nullptr;
+    iotm_rpc::scenario::Bindings* _bindings = nullptr;
+    int _tokenLine = 1;
+    bool _lastCR = false;
     bool _updating = false;
     unsigned _tokens = 0;
     bool checking() const { return _input != nullptr; }

@@ -16,8 +16,9 @@ was added. The existing local save command retains its legacy behavior.
   and AST builder as the firmware parse the new tree. No expression runs.
   The reader checks size, strict UTF-8, NUL, read completion and close.
   The digest covers the original bytes including any leading BOM.
-- After a complete parse the caller must check the specific revision,
-  local authority, bindings, commands, argument types and resources.
+- J3 adds item and command checks during parsing (see LOCAL-SCENARIO-J3.md).
+  The caller must still check the specific revision, local authority,
+  registry consistency, application policy and resource limits.
   The callback in host tests is synthetic. The live engine can still
   handle events during approval. A queued legacy reload vetoes approval
   and runs after the transaction releases the engine.

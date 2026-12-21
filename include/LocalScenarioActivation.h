@@ -1,5 +1,6 @@
 #pragma once
 #include "LocalScenarioTransaction.h"
+#include "LocalScenarioBindings.h"
 #include "classes/IoTScenario.h"
 #include <memory>
 #include <new>
@@ -62,13 +63,14 @@ public:
     }
 };
 
-// Single synchronous owner. The caller still supplies permission, binding
-// and resource checks, and excludes other storage writers for the full call.
+// Single synchronous owner. The caller supplies permission and resource
+// checks and excludes other writers for the entire call.
 class Activation {
     template<class Store, class Source, class Check>
     static Result update(IoTScenario& active, Transaction& tx, Store& disk,
                          const Revision& expected, const Digest& target,
-                         Source* input, size_t n, Check& approved) {
+                         Source* input, size_t n, Check& approved, BindingIssue* issue) {
+        if (issue) *issue=BindingIssue{};
         if (active._execDepth || active._updating || active._pendingFileName.length() ||
             active.file || !tx.available()) return Result::Blocked;
         std::unique_ptr<IoTScenario> candidate(new (std::nothrow) IoTScenario);
@@ -77,12 +79,16 @@ class Activation {
         auto validate=[&](const Revision& next) {
             std::unique_ptr<StagedInput<Store>> stream(new (std::nothrow) StagedInput<Store>(disk));
             if (!stream) return false;
+            Bindings bindings(issue);
+            candidate->_bindings=&bindings;
             candidate->_input=stream.get();
             candidate->parseRules();
             candidate->_input=nullptr;
+            candidate->_bindings=nullptr;
             if (candidate->_parseError || !stream->complete(next.scenario)) return false;
             stream.reset();
-            return approved(next) && !active._execDepth && !active._pendingFileName.length();
+            return bindings.current() && approved(next) && bindings.current() &&
+                   !active._execDepth && !active._pendingFileName.length();
         };
         const Result result=input ? tx.save(disk,expected,target,*input,n,validate)
                                   : tx.restore(disk,expected,target,validate);
@@ -99,15 +105,15 @@ public:
     template<class Store, class Source, class Check>
     static Result save(IoTScenario& active, Transaction& tx, Store& disk,
                        const Revision& expected, const Digest& target,
-                       Source& input, size_t n, Check& approved) {
-        return update(active,tx,disk,expected,target,&input,n,approved);
+                       Source& input, size_t n, Check& approved, BindingIssue* issue=nullptr) {
+        return update(active,tx,disk,expected,target,&input,n,approved,issue);
     }
 
     template<class Store, class Check>
     static Result restore(IoTScenario& active, Transaction& tx, Store& disk,
-                          const Revision& expected, const Digest& target, Check& approved) {
+                          const Revision& expected, const Digest& target, Check& approved, BindingIssue* issue=nullptr) {
         return update(active,tx,disk,expected,target,
-                      static_cast<typename Store::Reader*>(nullptr),0,approved);
+                      static_cast<typename Store::Reader*>(nullptr),0,approved,issue);
     }
 };
 }}  // namespace iotm_rpc::scenario

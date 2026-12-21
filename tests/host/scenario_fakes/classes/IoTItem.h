@@ -12,6 +12,13 @@ struct IoTValue {
     bool isDecimal=true;
 };
 struct IoTItem {
+    String id,subtype;
+    bool iAmLocal=true;
+    uint32_t hash;
+    IoTItem(const String& name,const String& type):id(name),subtype(type),hash(hashFNV1a(name)) {}
+    String getID() const {return id;}
+    uint32_t getIDHash() const {return hash;}
+    String getSubtype() const {return subtype;}
     IoTValue value;
     unsigned writes=0;
     void setValue(const IoTValue& v,bool){value=v;++writes;}
@@ -22,7 +29,7 @@ struct IoTItem {
     int getInterval(){return 0;}
     IoTValue execute(const String&,std::vector<IoTValue>&){assert(false);return {};}
 };
-static IoTItem trigger,output;
+static IoTItem trigger("a","Variable"),output("b","Variable");
 inline IoTItem* findIoTItem(uint32_t id){
     if(id==hashLit("a"))return &trigger;
     if(id==hashLit("b"))return &output;

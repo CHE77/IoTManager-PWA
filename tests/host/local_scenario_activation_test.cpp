@@ -77,6 +77,96 @@ void rejectInvalid() {
     run(active,1);
 }
 
+void bindings() {
+    Volume v(fresh());
+    Transaction tx;
+    IoTScenario active;
+    load(active,a);
+    assert(tx.boot(v.disk)==Boot::Ready);
+    Allow allow;
+    IoTItem timer("clock","Timer"), lamp("lamp","ButtonOut"), sound("sound","Buzzer");
+    IoTItems={&trigger,&output,&timer,&lamp,&sound};
+    using E=BindingError;
+    BindingIssue issue;
+    auto reject=[&](const std::string& text,E error,int line=1) {
+        Input input(text);
+        auto before=output.writes;
+        assert(Activation::save(active,tx,v.disk,version(a),digest(text),input,
+                                text.size(),allow,&issue)==Result::Rejected);
+        assert(issue.error==error && issue.line==line);
+        assert(output.writes==before && !allow.calls && v.get(live)==a && tx.available());
+        run(active,1);
+    };
+    reject("# one\r\n# two\rif a then missing=1",E::Missing,3);
+    reject("if missing then reboot()",E::Missing);
+    reject("if a then b=noSuchItem",E::Missing);
+    reject("if a then {b=1;\nif a then sound.tone(440,missing)}",E::Missing,2);
+    reject("if a then onStart=1",E::Assignment);
+    reject("if a then onWifi++",E::Assignment);
+    reject("if a then 1=2",E::Assignment);
+    reject("if a then getTime()+=1",E::Assignment);
+    reject("if a then lamp.change(1)",E::Arity);
+    reject("if a then lamp.pulse()",E::Arity);
+    for(const std::string arg:{"-1","0","2.5","1.0000000000000000001","2147483648","16777217","a","1+1","\"1\""}) {
+        reject("if a then lamp.pulse("+arg+")",E::Argument);
+    }
+    reject("if a then sound.tone(440)",E::Arity);
+    reject("if a then sound.tone(0,10)",E::Argument);
+    reject("if a then sound.tones(440,100,220)",E::Arity);
+    reject("if a then sound.tones(440,0)",E::Argument);
+    reject("if a then clock.int(2147484)",E::Argument);
+    reject("if a then clock.setInterval(-2147483648)",E::Argument);
+    reject("if a then clock.setInitCountDown(-1)",E::Argument);
+    reject("if a then b.change()",E::UnknownCommand);
+    reject("if a then lamp.exit()",E::Reserved);
+    reject("if a then b=getTime(1)",E::Arity);
+    reject("if a then reboot()",E::UnknownCommand);
+    reject("if a then unknown()",E::UnknownCommand);
+    lamp.iAmLocal=false;
+    reject("if a then lamp.change()",E::Remote);
+    lamp.iAmLocal=true;
+    IoTItem alias("alias","Variable"), duplicate("a","Variable"), event("onStart","Variable");
+    alias.hash=trigger.hash;
+    for(auto* other:{&alias,&duplicate}) {
+        IoTItems.push_back(other);
+        reject("if a then b=5",E::Ambiguous);
+        IoTItems.pop_back();
+    }
+    IoTItems.push_back(&event);
+    reject("if onStart then b=4",E::Reserved);
+    event.iAmLocal=false;
+
+    const std::string valid=
+        "if onStart then {lamp.change();lamp.pulse(20.0);clock.int(-120);clock.reset();"
+        "sound.tone(440,100);sound.tones(0,40,600,80);sound.notone()}\n"
+        "if onWifi then {clock.setInitCountDown(0);clock.stop();clock.continue()}\n"
+        "if onInit then {b=getHours();b.setInterval(2147483);b.doByInterval()}\n"
+        "if a then b=7";
+    auto change=[&](const Revision&){timer.subtype="Variable";return true;};
+    Input first(valid);
+    assert(Activation::save(active,tx,v.disk,version(a),digest(valid),first,
+                            valid.size(),change,&issue)==Result::Rejected);
+    assert(issue.error==E::Changed && issue.line==1 && v.get(live)==a);
+    run(active,1);
+    timer.subtype="Timer";
+    Input second(valid);
+    auto before=output.writes;
+    assert(Activation::save(active,tx,v.disk,version(a),digest(valid),second,
+                            valid.size(),allow,&issue)==Result::Stored);
+    assert(issue.error==E::None && !issue.line && allow.calls==1 && output.writes==before);
+    run(active,7);
+    IoTItems.remove(&output);
+    assert(Activation::restore(active,tx,v.disk,version(valid),digest(a),allow,&issue)==Result::Rejected);
+    assert(issue.error==E::Missing && issue.line==1 && allow.calls==1 && v.get(live)==valid);
+    IoTItems.push_back(&output);
+    run(active,7);
+    assert(Activation::restore(active,tx,v.disk,version(valid),digest(a),allow,&issue)==Result::Stored);
+    assert(issue.error==E::None && allow.calls==2);
+    run(active,1);
+    IoTItems={&trigger,&output};
+    std::puts("J3 item resolution, call contracts, diagnostics and revalidation passed");
+}
+
 void transition() {
     Volume v(fresh());
     Transaction tx;
@@ -117,7 +207,7 @@ void transition() {
     active.exec("b");
     assert(output.value.valD==43);
     const auto count=output.writes;
-    const std::string dormant="if missing then reboot()";
+    const std::string dormant="if a==0 then b=10";
     assert(update(active,tx,v.disk,nested,dormant,allow)==Result::Stored);
     active.exec("a");
     assert(output.writes==count);
@@ -198,6 +288,7 @@ int main(){
     legacy();
 #if IOTM_LOCAL_SCENARIO_J2
     rejectInvalid();
+    bindings();
     transition();
     uncertain();
     readErrors();

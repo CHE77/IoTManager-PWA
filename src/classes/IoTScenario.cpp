@@ -28,6 +28,7 @@
 #include "Global.h"
 #include "classes/IoTItem.h"
 #include "classes/IoTScenario.h"
+#include "LocalScenarioBindings.h"
 #include "utils/FileUtils.h"
 #include "utils/WiFiUtils.h"
 #include "NTP.h"
@@ -105,6 +106,9 @@ static void deleteAll(std::vector<ExprAST *> &list) {
 class NumberExprAST : public ExprAST {
     IoTValue Val;
    public:
+#if IOTM_LOCAL_SCENARIO_J2
+    const IoTValue* literal() const override { return &Val; }
+#endif
     NumberExprAST(const String &val) {
         Val.valD = strtod(val.c_str(), 0);
         Val.valS = val;  
@@ -132,6 +136,9 @@ class VariableExprAST : public ExprAST {
     uint32_t NameHash;
    public:
     VariableExprAST(uint32_t nameHash) : NameHash(nameHash) {}
+#if IOTM_LOCAL_SCENARIO_J2
+    bool writable() const override { return !iotm_rpc::scenario::eventHash(NameHash); }
+#endif
 
     int setValue(IoTValue *val, bool generateEvent) {
         IoTItem *Item = findIoTItem(NameHash);
@@ -610,7 +617,8 @@ int IoTScenario::getLastChar() {
 #if IOTM_LOCAL_SCENARIO_J2
 if (_input) {
     LastChar = _input->nextByte();
-    if (LastChar == '\n') curLine++;
+    if (LastChar == '\r' || (LastChar == '\n' && !_lastCR)) curLine++;
+    _lastCR = LastChar == '\r';
     return LastChar;
 }
 #endif
@@ -629,6 +637,9 @@ for (;;) {
     do LastChar = getLastChar();
     while (LastChar != EOF && LastChar != '\n' && LastChar != '\r');
 }
+#if IOTM_LOCAL_SCENARIO_J2
+if (_input) _tokenLine=curLine;
+#endif
 if (isalpha(LastChar) || LastChar == '_') {
 IdentifierStr = String((char)LastChar);
 while (isalnum((LastChar = getLastChar())) || LastChar == '_') {
@@ -725,6 +736,9 @@ return nullptr;
 }
 ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
 if (_parseError) return nullptr;
+#if IOTM_LOCAL_SCENARIO_J2
+const int line=_tokenLine;
+#endif
 String IdName = IdentifierStr;
 uint32_t IdHash = IdentifierHash;
 String Cmd = "";
@@ -733,10 +747,25 @@ if (CurTok == '.') {
 getNextToken();
 if (checking() && CurTok != tok_identifier) return Error(F("Expected command"));
 Cmd = IdentifierStr;
+#if IOTM_LOCAL_SCENARIO_J2
+if (_bindings && (!Cmd.length() || Cmd!=IdentifierStr)) {
+    _bindings->fail(iotm_rpc::scenario::BindingError::Memory,line);
+    return Error(F("Cannot copy command"));
+}
+#endif
 getNextToken();
 if (checking() && CurTok != '(') return Error(F("Expected '('"));
 }
 if (CurTok != '(') {
+#if IOTM_LOCAL_SCENARIO_J2
+if (_bindings) {
+    if (!_bindings->reference(IdName,IdHash,line)) return Error(F("Unknown scenario item"));
+    if ((CurTok==tok_inc || CurTok==tok_dec) && iotm_rpc::scenario::eventHash(IdHash)) {
+        _bindings->fail(iotm_rpc::scenario::BindingError::Assignment,line);
+        return Error(F("Read-only event"));
+    }
+}
+#endif
 ExprAST *Var = new VariableExprAST(IdHash);
 if (CurTok == tok_inc || CurTok == tok_dec) {
 signed char op = CurTok == tok_inc ? tok_addassign : tok_subassign;
@@ -764,6 +793,12 @@ getNextToken();
 }
 }
 getNextToken();
+#if IOTM_LOCAL_SCENARIO_J2
+if (_bindings && !_bindings->call(IdName,IdHash,Cmd,Args,line)) {
+    deleteAll(Args);
+    return Error(F("Unsupported scenario call"));
+}
+#endif
 if (Cmd == "") return new SysCallExprAST(IdHash, Args);
 else return new CallExprAST(IdHash, IdName, Cmd, Args);
 }
@@ -926,6 +961,15 @@ return nullptr;
 int TokPrec = GetTokPrecedence();
 if (TokPrec < ExprPrec) return LHS;
 int BinOp = CurTok;
+#if IOTM_LOCAL_SCENARIO_J2
+if (_bindings && (BinOp=='=' || BinOp==tok_silentset || BinOp==tok_addassign ||
+                  BinOp==tok_subassign || BinOp==tok_mulassign || BinOp==tok_divassign) &&
+    !LHS->writable()) {
+    _bindings->fail(iotm_rpc::scenario::BindingError::Assignment,_tokenLine);
+    delete LHS;
+    return Error(F("Invalid assignment target"));
+}
+#endif
 getNextToken();
 ExprAST *RHS = ParsePrimary(callFromCondition);
 if (!RHS) {
