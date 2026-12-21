@@ -654,6 +654,96 @@ async function checkTabMove(page,savedOrder){
   console.log('LAN multi-select passed: filters, tab switch, preview, cancel, new and existing target, bindings and reload');
 }
 
+async function checkViewFile(page,savedOrder){
+  const state=()=>page.evaluate('JSON.stringify([localStorage,sessionStorage,sent.filter(x=>x!=="/pi")])');
+  const before=await state();
+  const sendFile=async(content)=>{
+    await page.evaluate(`(()=>{
+      const input=document.querySelector('.view-file input');
+      const files=new DataTransfer();
+      files.items.add(new File([${JSON.stringify(content)}],'panel.json',{type:'application/json'}));
+      input.files=files.files;
+      input.dispatchEvent(new Event('change'));
+    })()`);
+  };
+  const cancel=async()=>{
+    await page.evaluate('document.querySelector(".view-file .actions button").click()');
+    await page.until('!document.querySelector(".view-file")','cancel file');
+  };
+  await page.click('Файл вида панели');
+  // Capture the browser-generated Blob without leaving a download on the host.
+  const file=await page.evaluate(`(async()=>{
+    const click=HTMLAnchorElement.prototype.click;
+    let download;
+    HTMLAnchorElement.prototype.click=function(){
+      download=fetch(this.href).then(async r=>({text:await r.text(),name:this.download}));
+    };
+    try{
+      document.querySelector('.view-file > button').click();
+      return await download;
+    }finally{HTMLAnchorElement.prototype.click=click}
+  })()`);
+  assert.equal(file.name,'iotmanager-view-TEST.json');
+  assert.doesNotMatch(file.text,/omit-this|local-fixture|192\.168|\/Temp|status|settin|password/);
+  const data=JSON.parse(file.text);
+  assert.equal(data.items.length,3);
+  assert.deepEqual(data.tabs,['Зал','Двор']);
+  await sendFile(file.text);
+  await page.shows('Этот вид уже используется.');
+  await cancel();
+  assert.equal(await state(),before);
+  await page.click('Вернуть вид ESP');
+  await page.shows('Элементы · 3 из 3');
+  const reset=await state();
+  await page.click('Файл вида панели');
+  await sendFile(JSON.stringify({...data,controller:'other'}));
+  await page.shows('Файл создан для другого контроллера.');
+  assert.ok(await page.evaluate('!document.querySelector(".view-file .primary")'));
+  await sendFile(file.text);
+  await page.shows('Элементов с изменениями');
+  assert.ok(await page.evaluate('document.querySelector(".view-file ol").innerText.includes("без виджета")'));
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".view-file[open],.view-file ol")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  await page.click('Предпросмотр панели');
+  const headings=()=>page.evaluate('[...document.querySelectorAll(".view-file dialog[open] .panel h2")].map(h=>h.innerText)');
+  assert.deepEqual(await headings(),['Зал','Двор']);
+  await page.click('Исходная панель');
+  assert.deepEqual(await headings(),['Дом']);
+  await page.click('Закрыть');
+  await cancel();
+  assert.equal(await state(),reset);
+  await page.click('Файл вида панели');
+  await sendFile(file.text);
+  await page.shows('Элементов с изменениями');
+  await page.click('Применить в браузере');
+  await page.shows('Импорт вида');
+  assert.deepEqual((await savedOrder()).ids,data.order);
+  assert.deepEqual((await savedOrder()).pages,data.tabs);
+  assert.equal(await page.evaluate('document.querySelector(".local-config li strong").innerText'),'Датчик <1>');
+  await undoLocal(page,'Импорт вида');
+  assert.equal(await state(),reset);
+  await page.click('Файл вида панели');
+  await sendFile(file.text);
+  await page.shows('Элементов с изменениями');
+  const key='iotm.order.v1.'+JSON.stringify(['esp','/Temp/TEST']);
+  await page.evaluate('localStorage.setItem('+JSON.stringify(key)+',JSON.stringify(["hidden"]))');
+  await page.click('Применить в браузере');
+  await page.shows('Вид изменён в другом окне.');
+  assert.deepEqual(await savedOrder(),['hidden']);
+  await cancel();
+  await page.evaluate('localStorage.removeItem('+JSON.stringify(key)+')');
+  assert.equal(await state(),reset);
+  await page.click('Файл вида панели');
+  await sendFile(file.text);
+  await page.shows('Элементов с изменениями');
+  await page.click('Применить в браузере');
+  await page.shows('Импорт вида');
+  assert.deepEqual(JSON.parse(await state()).slice(1),JSON.parse(before).slice(1));
+  console.log('LAN view JSON passed: scoped export, compatible file, validation, comparison, cancel, apply and undo');
+}
+
 async function checkCaptionDraft(page){
   const setField=(name,value)=>page.evaluate(`(()=>{
     const el=document.querySelector('.captions input[aria-label="'+${JSON.stringify(name)}+' a"]');
@@ -749,6 +839,7 @@ async function checkCaptionDraft(page){
   assert.deepEqual(await savedOrder(),beforeReset);
   await page.shows('Вкладка · Двор');
   await page.shows('Элементы · 2 из 3');
+  await checkViewFile(page,savedOrder);
   await page.click('Вернуть вид ESP');
   await page.until('document.querySelector(".local-config li strong")?.innerText==="B"','restored ESP view');
   await page.shows('Элементы · 3 из 3');

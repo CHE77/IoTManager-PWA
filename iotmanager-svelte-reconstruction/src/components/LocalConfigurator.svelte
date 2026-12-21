@@ -6,6 +6,7 @@
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
  import LocalTabEdit from './LocalTabEdit.svelte';
+ import LocalViewFile from './LocalViewFile.svelte';
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
@@ -26,7 +27,12 @@
  }
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
- let fields=new Map(),editingTab=false,members=null;
+ let fields=new Map(),editingTab=false,members=null,fileOpen=false;
+ function imported(){
+  fileOpen=false;
+  resetFilters();
+  restoreView();
+ }
  $: undoKey=members?'':storageKey;
  $: marked=members?rows.filter(row=>members.has(row.id)).length:0;
  function mark(group,checked){
@@ -149,11 +155,12 @@
      <button class="primary" disabled={!members.size} aria-haspopup="dialog" on:click={()=>editingTab=true}>Перенести на вкладку</button>
     </div>
    {/if}
-   <div class="tools" hidden={!!members}>
+   <div class="tools actions" hidden={!!members}>
     {#if snapshot.rows.length}
      <button on:click={()=>members=new Set()}>Выбрать элементы</button>
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
+    {#if snapshot.rows.length}<button aria-haspopup="dialog" on:click={()=>fileOpen=true}>Файл вида панели</button>{/if}
     {#if selected}<button aria-haspopup="dialog" on:click={()=>editingTab=true}>Переименовать вкладку</button>{/if}
     {#if fields.size||pageOrder.length||order.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
@@ -162,6 +169,9 @@
     <p class="hint">Выбор сохраняется при поиске и переключении вкладок. Перед переносом проверьте весь список.</p>
    {:else}
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
+   {/if}
+   {#if fileOpen}
+    <LocalViewFile {snapshot} {layout} {storageKey} {order} {fields} {pageOrder} onClose={()=>fileOpen=false} onApply={imported}/>
    {/if}
    {#if editingTab}
     <LocalTabEdit {members} {pages} {selected} {snapshot} {layout} {storageKey} {order} {pageOrder} {fields} onClose={()=>editingTab=false} onApply={tabApplied}/>
@@ -226,6 +236,9 @@
   div[data-title]::before{content:attr(data-title);color:#52666d}
   div[data-title] small{grid-column:2}
   .tools{gap:4px 8px}
+  .actions:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .actions > :global(.custom){grid-column:1/-1}
+  .actions > :global(button){width:100%;overflow-wrap:anywhere}
   .summary{font-size:14px}
   .summary .full{display:none}
   .tools button,.tools :global(.arrange){font-size:13px;flex:auto;min-height:44px;padding-inline:5px;margin-block:0}
