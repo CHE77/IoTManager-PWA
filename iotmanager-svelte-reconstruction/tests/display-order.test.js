@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {captureChange,undoChange} from '../src/lib/localViewHistory.js';
 import {orderKey,pageOrderKey,orderedPages,layoutRoot,validOrder,ordered,mergeOrder,dashboardItems,tabOrder,presentationOrder} from '../src/lib/displayOrder.js';
 
 test('display order belongs to one endpoint, principal, prefix and controller',()=>{
@@ -107,4 +108,62 @@ test('page order ignores missing tabs and appends new ones without losing hidden
  const updated=mergeOrder(saved,['Дом','Сад']);
  assert.deepEqual(orderedPages(['Дом','Кухня','Сад'],updated),['Дом','Кухня','Сад']);
  assert.deepEqual(orderedPages(live,[]),['Балкон','Дом','Сад','Ящик']);
+});
+
+function viewStorage(t){
+ const data=new Map();
+ globalThis.localStorage={
+  getItem:key=>data.get(key)??null,
+  setItem:(key,value)=>data.set(key,value),
+  removeItem:key=>data.delete(key)
+ };
+ t.after(()=>delete globalThis.localStorage);
+ return data;
+}
+
+test('undo restores the exact old presentation including a separate tab key',t=>{
+ const data=viewStorage(t);
+ const key=orderKey('esp','/test/controller'),tabs=pageOrderKey(key);
+ data.set(key,'["a","b"]');
+ data.set(tabs,'["Сад","Дом"]');
+ const previous=new Map(data);
+ assert.equal(captureChange(key,()=>data.set(key,data.get(key))),null);
+ const changed=captureChange(key,()=>data.set(key,'{"ids":["b","a"],"fields":[],"pages":["Зал"]}'));
+ assert.equal(undoChange(key,changed),true);
+ assert.deepEqual(data,previous);
+ assert.equal(undoChange(key,changed),false);
+ const reset=captureChange(key,()=>data.clear());
+ assert.equal(undoChange(key,reset),true);
+ assert.deepEqual(data,previous);
+});
+
+test('undo refuses another controller or a more recent change in either entry',t=>{
+ const data=viewStorage(t);
+ const key=orderKey('esp','/test/id'),other=orderKey('esp','/test/other');
+ const first=captureChange(key,()=>data.set(key,'["a"]'));
+ assert.equal(undoChange(other,first),false);
+ data.set(pageOrderKey(key),'["Дом"]');
+ assert.equal(undoChange(key,first),false);
+ data.delete(pageOrderKey(key));
+ data.set(key,'["b"]');
+ assert.equal(undoChange(key,first),false);
+ assert.equal(data.get(key),'["b"]');
+ assert.throws(()=>captureChange(key,()=>{throw Error('quota')}),/quota/);
+ assert.equal(data.get(key),'["b"]');
+});
+
+test('quota error on the second restore rolls back the first key and permits retry',t=>{
+ const data=viewStorage(t);
+ const key=orderKey('esp','/test/id'),tabs=pageOrderKey(key);
+ data.set(key,'["a"]');
+ data.set(tabs,'["Дом"]');
+ const reset=captureChange(key,()=>data.clear());
+ const {setItem}=localStorage;
+ localStorage.setItem=(k,v)=>{if(k===tabs)throw Error('quota');setItem(k,v)};
+ assert.throws(()=>undoChange(key,reset),/quota/);
+ assert.equal(data.size,0);
+ localStorage.setItem=setItem;
+ assert.equal(undoChange(key,reset),true);
+ assert.equal(data.get(key),'["a"]');
+ assert.equal(data.get(tabs),'["Дом"]');
 });

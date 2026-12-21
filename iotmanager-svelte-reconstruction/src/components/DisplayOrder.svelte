@@ -1,5 +1,7 @@
 <script>
- import {tick} from 'svelte';
+ import {tick,getContext} from 'svelte';
+ import {viewChange} from '../lib/localViewHistory.js';
+ const changeView=getContext(viewChange)??((key,label,write)=>write());
  import {displayTab,orderedPages,presentationOrder,tabOrder,validOrder,mergeOrder,readPageOrder,savePageOrder,saveDisplayOrder,readPresentation} from '../lib/displayOrder.js';
  export let items,order=[],storageKey='',grouped=false,selected='';
  export let tabs=false,pageOrder=[];
@@ -57,10 +59,10 @@
   try{
    const next=selected?tabOrder(items,order,selected,reset?null:moved)
     :reset?[]:mergeOrder(order,moved);
-   if(storageKey){
+   if(storageKey)changeView(storageKey,title,()=>{
     if(tabs)savePageOrder(storageKey,next);
     else saveDisplayOrder(storageKey,next);
-   }
+   });
    order=next;
   }catch{error='Не удалось сохранить порядок в браузере.';return}
   dialog.close();

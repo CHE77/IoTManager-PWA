@@ -522,6 +522,15 @@ async function checkLocalFilters(page){
   assert.equal(await state(),before);
 }
 
+async function undoLocal(page,label){
+  const commands=()=>page.evaluate('sent.filter(x=>x!=="/pi")');
+  const before=await commands();
+  assert.equal(await page.evaluate('document.querySelector(".undo span")?.innerText'),label);
+  await page.click('Отменить изменение');
+  await page.until('!document.querySelector(".undo")','one-step undo consumed');
+  assert.deepEqual(await commands(),before);
+}
+
 async function checkTabRename(page,savedOrder,saved){
   const setName=value=>page.evaluate('(()=>{const input=document.querySelector(".tab-rename input");input.value='+JSON.stringify(value)+';input.dispatchEvent(new Event("input"))})()');
   const filter=value=>page.evaluate('(()=>{const s=document.querySelector(".filters select");s.value='+JSON.stringify(value)+';s.dispatchEvent(new Event("change"))})()');
@@ -553,6 +562,13 @@ async function checkTabRename(page,savedOrder,saved){
   await page.shows('Не удалось сохранить изменения в браузере.');
   assert.deepEqual(await savedOrder(),saved);
   await page.evaluate('Storage.prototype.setItem=window.writeSetting;delete window.writeSetting');
+  await page.click('Применить в браузере');
+  await page.shows('Вкладка · Зал');
+  await undoLocal(page,'Переименование вкладки');
+  await page.shows('Вкладка · Дом');
+  assert.deepEqual(await savedOrder(),saved);
+  await page.click('Переименовать вкладку');
+  await setName('Зал');
   await page.click('Применить в браузере');
   await page.shows('Вкладка · Зал');
   await filter('all');
@@ -614,7 +630,9 @@ async function checkTabMove(page,savedOrder){
   await page.shows('Элементы · 2 из 3');
   assert.deepEqual((await savedOrder()).ids,before.ids);
   assert.equal((await savedOrder()).fields.find(f=>f.id==='a').descr,'Датчик <1>');
+  const prior=await savedOrder();
   await page.click('Выбрать элементы');
+  assert.ok(await page.evaluate('!document.querySelector(".undo")'));
   await page.click('Выбрать видимые');
   await page.click('Перенести на вкладку');
   await choose('Двор');
@@ -627,9 +645,12 @@ async function checkTabMove(page,savedOrder){
   await page.until('document.querySelectorAll(".dashboard-grid .widget strong").length===2','merged widgets');
   assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".dashboard-grid .widget strong")].map(n=>n.innerText.trim()).sort()'),['23','44']);
   assert.deepEqual(await commands(),sent);
+  await undoLocal(page,'Перенос элементов');
+  assert.deepEqual(await savedOrder(),prior);
+  await page.until('document.querySelector(".dashboard-grid .panel h2")?.innerText==="Двор"&&document.querySelector(".dashboard-grid .widget strong")?.innerText.trim()==="23"','undo from dashboard restores selected tab and data');
   await page.click('Конфигуратор');
-  await page.shows('Вкладка · Зал');
-  await page.shows('Элементы · 3 из 3');
+  await page.shows('Вкладка · Двор');
+  await page.shows('Элементы · 2 из 3');
   console.log('LAN multi-select passed: filters, tab switch, preview, cancel, new and existing target, bindings and reload');
 }
 
@@ -663,6 +684,9 @@ async function checkCaptionDraft(page){
   await page.click('Панель');
   await page.until('[...document.querySelectorAll(".dashboard-grid .panel")].some(p=>p.innerText.includes("Балкон")&&p.innerText.includes("Датчик <1>")&&p.innerText.includes("23"))','dashboard binding preserved');
   await checkTabMenu(page,'Дом','B');
+  await checkPageOrder(page,['Балкон','Дом']);
+  await undoLocal(page,'Порядок вкладок');
+  await page.until('document.querySelector(".dashboard-grid .panel h2")?.innerText==="Балкон"','undo legacy tab sort');
   await checkPageOrder(page,['Балкон','Дом']);
   assert.deepEqual(await page.evaluate('sent.filter(x=>x!=="/pi")'),before);
   await chooseTab(page,'Дом');
@@ -718,6 +742,13 @@ async function checkCaptionDraft(page){
   await checkTabMove(page,savedOrder);
   await page.shows('Вернуть вид ESP');
   await page.evaluate('window.confirm=()=>true');
+  const beforeReset=await savedOrder();
+  await page.click('Вернуть вид ESP');
+  await page.shows('Элементы · 3 из 3');
+  await undoLocal(page,'Сброс вида');
+  assert.deepEqual(await savedOrder(),beforeReset);
+  await page.shows('Вкладка · Двор');
+  await page.shows('Элементы · 2 из 3');
   await page.click('Вернуть вид ESP');
   await page.until('document.querySelector(".local-config li strong")?.innerText==="B"','restored ESP view');
   await page.shows('Элементы · 3 из 3');
@@ -815,6 +846,10 @@ async function checkDisplayOrder(browser,url) {
   })()`),'delayed close must preserve the new edit');
   await page.click('Сбросить');
   await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="B"','LAN reset');
+  await undoLocal(page,'Порядок элементов');
+  await page.until('document.querySelector(".dashboard-grid .widget span")?.innerText==="A"','undo item reset');
+  await page.click('Порядок элементов');
+  await page.click('Сбросить');
   await chooseTab(page,'Все вкладки');
   assert.ok(await page.evaluate('sent.every(c=>["/","/params","/charts","/pi"].includes(c))'));
   await page.click('Конфигуратор');
@@ -848,6 +883,9 @@ async function checkDisplayOrder(browser,url) {
   await page.shows('Без виджета');
   await page.evaluate(`(()=>{const s=document.querySelector('.local-config input[type=search]');s.value='';s.dispatchEvent(new Event('input'))})()`);
   await checkOrderDraft(page);
+  await undoLocal(page,'Черновик панели');
+  assert.equal(await page.evaluate('document.querySelector(".local-config li strong").innerText'),'B');
+  await checkOrderDraft(page);
   await page.click('Обновить конфигурацию');
   await page.shows('Элементы · 3 из 3');
   assert.ok(await page.evaluate('!/(omit-this|local-fixture)/.test(document.body.innerText+JSON.stringify(localStorage)+JSON.stringify(sessionStorage))'));
@@ -856,6 +894,13 @@ async function checkDisplayOrder(browser,url) {
   await page.click('Конфигуратор');
   await page.shows('Элементы · 3 из 3');
   await checkCaptionDraft(page);
+  const lanKey='iotm.order.v1.'+JSON.stringify(['esp','/Temp/TEST']);
+  await page.evaluate('localStorage.setItem('+JSON.stringify(lanKey)+',JSON.stringify(["a"]))');
+  await page.click('Отменить изменение');
+  await page.shows('Вид изменён в другом окне.');
+  assert.ok(await page.evaluate('!document.querySelector(".undo")'));
+  assert.deepEqual(await page.evaluate('JSON.parse(localStorage.getItem('+JSON.stringify(lanKey)+'))'),['a']);
+  console.log('LAN undo passed: draft, order, tabs, rename, batch move, full reset, stale view guard and no requests');
   assert.ok(await page.evaluate('connections.length===1&&sent.filter(cmd=>cmd==="/auth").length===2'));
   await page.click('Подключение');
   await page.shows('IP контроллера');
@@ -865,10 +910,19 @@ async function checkDisplayOrder(browser,url) {
   assert.ok(await page.evaluate('!document.querySelector(".local-config,.dashboard-grid")&&sent.every(c=>["/","/params","/charts","/pi","/config","/auth"].includes(c))'));
   await page.click('Открыть панель');
   await page.shows('ESP · Подключено');
+  await page.click('Порядок элементов');
+  await page.click('Сбросить');
+  await page.shows('Отменить изменение');
   await page.evaluate('window.simulateClose()');
   await page.shows('Соединение с контроллером закрыто.');
   await page.shows('Открыть панель');
-  assert.ok(await page.evaluate('!document.querySelector(".dashboard-grid,header .connection-toggle,header .menu-toggle")'));
+  assert.ok(await page.evaluate('!document.querySelector(".undo,.dashboard-grid,header .connection-toggle,header .menu-toggle")'));
+  await page.click('Открыть панель');
+  await page.shows('ESP · Подключено');
+  assert.ok(await page.evaluate('!document.querySelector(".undo")'));
+  await page.click('Подключение');
+  await page.click('Отключить ESP');
+  await page.shows('Открыть панель');
   await page.click('Вернуться к MQTT');
   await page.shows('MQTT · Не подключено');
   console.log('LAN configurator passed: compact UI, login, filters, shared tab and order, reset and link loss');

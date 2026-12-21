@@ -1,5 +1,7 @@
 <script>
- import {onMount} from 'svelte';
+ import {onMount,getContext} from 'svelte';
+ import {viewChange} from '../lib/localViewHistory.js';
+ const changeView=getContext(viewChange);
  import {inspectDeviceName,nameLimit} from '../lib/settingsName.js';
  import {displayTab,presentationOrder,saveDisplayOrder} from '../lib/displayOrder.js';
  import {orderSource,planTabRename,planTabMove,orderPreview} from '../lib/localOrderDraft.js';
@@ -22,7 +24,10 @@
  }
  function apply(){
   if(!plan?.overrides)return;
-  try{saveDisplayOrder(storageKey,order,plan.overrides,plan.pages)}
+  try{
+   changeView(storageKey,members?'Перенос элементов':'Переименование вкладки',
+    ()=>saveDisplayOrder(storageKey,order,plan.overrides,plan.pages));
+  }
   catch{error='Не удалось сохранить изменения в браузере.';return}
   dialog.close();
   onApply(plan,target);

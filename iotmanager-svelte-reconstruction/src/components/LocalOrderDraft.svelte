@@ -1,5 +1,7 @@
 <script>
- import {onMount} from 'svelte';
+ import {onMount,getContext} from 'svelte';
+ import {viewChange} from '../lib/localViewHistory.js';
+ const changeView=getContext(viewChange);
  import {orderSource,reviewOrder,orderPreview} from '../lib/localOrderDraft.js';
  import {displayRow,displayTab,orderKey,presentationOrder,saveDisplayOrder} from '../lib/displayOrder.js';
  import DraftPreview from './DraftPreview.svelte';
@@ -47,7 +49,8 @@
  $: canApply=review?.ids&&(review.changes.some(change=>!change.field)||different(review.overrides,fields));
  function apply(){
   if(!review?.ids||!canApply)return;
-  try{saveDisplayOrder(orderKey('esp',snapshot.root),review.ids,review.overrides)}
+  const key=orderKey('esp',snapshot.root);
+  try{changeView(key,'Черновик панели',()=>saveDisplayOrder(key,review.ids,review.overrides))}
   catch{error='Не удалось сохранить вид панели в браузере.';return}
   fields=review.overrides;
   order=review.ids;

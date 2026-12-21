@@ -1,5 +1,6 @@
 <script>
- import {onDestroy,tick} from 'svelte';
+ import {viewChange,captureChange,undoChange} from '../lib/localViewHistory.js';
+ import {onDestroy,tick,setContext} from 'svelte';
  import Panel from './Panel.svelte';
  import Dashboard from './Dashboard.svelte';
  import LocalConfigurator from './LocalConfigurator.svelte';
@@ -10,8 +11,37 @@
 
  export let menu=null,connected=false,connectionOpen=false,onBack;
  let configuring=false,reading=false,selected='',overview;
+ let configurator,configKey='',last=null,undoError='',revision=0;
+ $: activeKey=configuring?configKey:key;
+ setContext(viewChange,(storageKey,label,write)=>{
+  const change=captureChange(storageKey,write);
+  if(change)last={change,label,selected};
+  undoError='';
+ });
+ function undo(){
+  if(!last||!activeKey||reading)return;
+  try{
+   if(!undoChange(activeKey,last.change)){
+    last=null;
+    undoError='Вид изменён в другом окне. Откройте панель заново.';
+    return;
+   }
+  }catch{
+   undoError='Не удалось восстановить вид в браузере. Повторите попытку.';
+   return;
+  }
+  selected=last.selected;
+  last=null;
+  undoError='';
+  if(configuring)configurator.restoreView();
+  else{
+   shown=displayLayout(layout,readPresentation(key).fields);
+   revision++;
+  }
+ }
  $: connected=layout!==null;
  function changeSection(next){
+  undoError='';
   connectionOpen=false;
   configuring=next;
   window.scrollTo(0,0);
@@ -21,6 +51,8 @@
  $: shown=layout&&!configuring?displayLayout(layout,readPresentation(key).fields):[];
  let address='',transport=null,layout=null,values={},charts={},error='';
  function disconnect(){
+  last=null;
+  undoError='';
   const previous=transport;
   transport=null;
   configuring=false;
@@ -101,15 +133,26 @@
    <button aria-pressed={configuring} disabled={reading} on:click={()=>changeSection(true)}>Конфигуратор</button>
    <button aria-label="Вернуться к MQTT" on:click={onBack}>MQTT</button>
   </nav>
+  {#if last&&activeKey===last.change.key&&!reading}
+   <div class="undo">
+    <span role="status">{last.label}</span>
+    <button on:click={undo}>Отменить изменение</button>
+   </div>
+  {/if}
+  {#if undoError}<p role="alert" class="error">{undoError}</p>{/if}
  </section>
 {/if}
 {#if layout&&configuring}
- <LocalConfigurator bind:menu bind:selected {transport} {layout} {address} onBusy={value=>reading=value}/>
+ <LocalConfigurator bind:this={configurator} bind:undoKey={configKey} bind:menu bind:selected {transport} {layout} {address} onBusy={value=>reading=value}/>
 {:else if layout}
- <Dashboard bind:menu bind:selected tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
+ {#key revision}
+  <Dashboard bind:menu bind:selected tabMenu layout={shown} {values} {charts} readOnly storageKey={key}/>
+ {/key}
 {/if}
 <style>
  .overview{display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px;padding:12px 14px;background:#fff;border:1px solid #dce4e9;border-radius:8px;margin-bottom:12px}
+ .undo{display:flex;flex:1 1 auto;align-items:center;justify-content:flex-end;gap:6px 12px;flex-wrap:wrap;font-size:14px;color:#24535d}
+ .undo button{color:#116964;border-color:#82aaa7}
  .overview:focus{outline:none}
  .identity{flex:1 1 220px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px}
  .identity strong{color:#263b47;font-size:16px}
@@ -117,6 +160,8 @@
  nav button{flex:auto}
  @media(max-width:639px){
   .overview{gap:6px;padding:10px}
+  .undo{justify-content:space-between;font-size:13px}
+  .undo button{font-size:13px;padding-inline:6px;margin:0}
   .identity{justify-content:space-between}
   nav{width:100%}
   nav button{font-size:13px;padding-inline:5px;margin-block:0}

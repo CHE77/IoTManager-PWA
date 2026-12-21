@@ -1,6 +1,7 @@
 <script>
- import {onMount,onDestroy,tick} from 'svelte';
- import {displayTab,presentationOrder,orderedPages,orderKey,pageOrderKey,readPresentation,displayRow} from '../lib/displayOrder.js';
+ import {viewChange} from '../lib/localViewHistory.js';
+ import {onMount,onDestroy,tick,getContext} from 'svelte';
+ import {displayTab,presentationOrder,orderedPages,orderKey,pageOrderKey,readPageOrder,readPresentation,displayRow} from '../lib/displayOrder.js';
  import DashboardMenu from './DashboardMenu.svelte';
  import DisplayOrder from './DisplayOrder.svelte';
  import LocalOrderDraft from './LocalOrderDraft.svelte';
@@ -8,7 +9,8 @@
  import Panel from './Panel.svelte';
 
  export let transport,layout,address;
- export let onBusy,selected='',menu=null;
+ const changeView=getContext(viewChange);
+ export let onBusy,selected='',menu=null,undoKey='';
  let visibility='all',tools,pageOrder=[];
  $: storageKey=snapshot?orderKey('esp',snapshot.root):'';
  async function choose(page){
@@ -25,6 +27,7 @@
  let snapshot=null,login=false,busy=false,error='',active=true;
  let user='',password='',query='',order=[],draftOpen=false;
  let fields=new Map(),editingTab=false,members=null;
+ $: undoKey=members?'':storageKey;
  $: marked=members?rows.filter(row=>members.has(row.id)).length:0;
  function mark(group,checked){
   const next=new Set(members);
@@ -46,11 +49,20 @@
   error='';
  }
  $: shown=(snapshot?.rows??[]).map(row=>displayRow(row,fields));
+ export function restoreView(){
+  const saved=readPresentation(storageKey);
+  fields=saved.fields;
+  order=saved.ids;
+  pageOrder=readPageOrder(storageKey);
+  error='';
+ }
  function resetView(){
   if(!confirm('Вернуть названия, вкладки и порядок с ESP?'))return;
   try{
-   localStorage.removeItem(pageOrderKey(storageKey));
-   localStorage.removeItem(storageKey);
+   changeView(storageKey,'Сброс вида',()=>{
+    localStorage.removeItem(pageOrderKey(storageKey));
+    localStorage.removeItem(storageKey);
+   });
    pageOrder=[];
    fields=new Map();
    order=[];
@@ -143,7 +155,7 @@
      <button class="primary" aria-haspopup="dialog" on:click={()=>draftOpen=true}>Черновик панели</button>
     {/if}
     {#if selected}<button aria-haspopup="dialog" on:click={()=>editingTab=true}>Переименовать вкладку</button>{/if}
-    {#if fields.size||pageOrder.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
+    {#if fields.size||pageOrder.length||order.length}<button on:click={resetView}>Вернуть вид ESP</button>{/if}
     <DisplayOrder items={shown} {selected} bind:order {storageKey}/>
    </div>
    {#if members}
