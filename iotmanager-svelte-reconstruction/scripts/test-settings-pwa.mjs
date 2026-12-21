@@ -659,21 +659,21 @@ async function checkConfigCopy(page){
   const before=await state();
   const config=['a','b','hidden'].map(id=>({id,subtype:'Variable',page:'Дом',descr:id.toUpperCase(),
     widget:id==='hidden'?'nil':'text',order:id==='b'?1:9,unknown:{nested:'omit-me'}}));
-  const load=content=>page.evaluate(`(()=>{
-    const input=document.querySelector('.config-copy input[type=file]');
+  const load=(content,layout=false)=>page.evaluate(`(()=>{
+    const input=document.querySelector('${layout?".layout-copy":".config-copy"} input[type=file]');
     const files=new DataTransfer();
     files.items.add(new File([${JSON.stringify(JSON.stringify(content))}],'input.json',{type:'application/json'}));
     input.files=files.files;
     input.dispatchEvent(new Event('change'));
   })()`);
-  const download=()=>page.evaluate(`(async()=>{
+  const download=(layout=false)=>page.evaluate(`(async()=>{
     const click=HTMLAnchorElement.prototype.click;
     let download;
     HTMLAnchorElement.prototype.click=function(){
       download=fetch(this.href).then(async r=>({data:await r.json(),name:this.download}));
     };
     try{
-      document.querySelector('.config-copy .footer > button').click();
+      document.querySelector('${layout?".save-layout":".config-copy .footer > button"}').click();
       return await download;
     }finally{HTMLAnchorElement.prototype.click=click}
   })()`);
@@ -698,6 +698,37 @@ async function checkConfigCopy(page){
   assert.equal(result.data[0].descr,'Датчик <1>');
   assert.equal(result.data[0].order,1);
   assert.ok(result.data.every(row=>row.unknown.nested==='omit-me'));
+  const settings={id:'TEST',mqttPrefix:'/Temp'};
+  const templates=[{widget:'anydata',name:'text'}];
+  const layout=makeLayout(config,templates,settings).map(row=>({...row,extension:{value:'local-only'}}));
+  await load([{...layout[0],topic:'/other/TEST/b'},layout[1]],true);
+  await page.shows('Раскладка не совпадает с панелью ESP.');
+  assert.ok(await page.evaluate('!document.querySelector(".save-layout")'));
+  await load(layout,true);
+  await page.shows('Скачать layout-edited.json');
+  assert.ok(await page.evaluate('!document.querySelector(".config-copy").innerText.includes("local-only")'));
+  for(const width of [320,768,1366]){
+    await page.command('Emulation.setDeviceMetricsOverride',{width,height:680,deviceScaleFactor:1,mobile:width<600});
+    assert.ok(await page.evaluate('[...document.querySelectorAll(".config-copy[open],.layout-copy,.config-copy .body")].every(n=>n.scrollWidth<=n.clientWidth)'));
+  }
+  const edited=await download(true);
+  assert.equal(edited.name,'layout-edited.json');
+  assert.deepEqual(edited.data,makeLayout(result.data,templates,settings,layout).map(row=>({...row,extension:{value:'local-only'}})));
+  await page.click('Предпросмотр панели');
+  const titles=()=>page.evaluate('[...document.querySelectorAll(".config-copy dialog[open] .panel h2")].map(n=>n.innerText)');
+  assert.deepEqual(await titles(),['Двор','Зал']);
+  await page.click('Исходная панель');
+  assert.deepEqual(await titles(),['Дом']);
+  await page.evaluate('document.querySelector(".config-copy dialog[open] .heading button").click()');
+  await page.until('!document.querySelector(".config-copy dialog[open]")','layout preview closed');
+  await page.evaluate('document.querySelector(".config-copy input[type=checkbox]").click()');
+  const keep=await download(true);
+  assert.deepEqual(keep.data.map(row=>row.w),[1,9]);
+  assert.deepEqual(keep.data.map(row=>row.order),[0,1]);
+  await load([layout[0]],true);
+  await page.shows('Раскладка не совпадает с панелью ESP.');
+  assert.ok(await page.evaluate('!document.querySelector(".save-layout")'));
+  console.log('LAN layout copy passed: validation, preview, synchronized weight and index updates, untouched extensions');
   const catalog=[{num:0,name:'Выберите'},{header:'Тест'},{...config[0],num:1,name:'Первый'},{...config[0],num:2,name:'Второй'}];
   await load(catalog);
   await page.shows('Шаблоны items.json');

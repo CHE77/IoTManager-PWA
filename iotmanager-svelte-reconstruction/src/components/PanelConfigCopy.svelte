@@ -2,9 +2,32 @@
  import {onDestroy,onMount} from 'svelte';
  import {readPanelFile,reviewCopy} from '../lib/panelConfigCopy.js';
 
- export let snapshot,fields,order,onClose;
+ import {readLayoutFile,planLayoutCopy} from '../lib/panelLayoutCopy.js';
+ import DraftPreview from './DraftPreview.svelte';
+
+ export let snapshot,layout,fields,order,onClose;
  const labels={order:'Порядок',descr:'Название',page:'Вкладка'};
  let dialog,picker,summary,source,chosen,edits=new Map(),numbered=false,reading=false,error='',request=0;
+ let layoutPicker,layoutFile,layoutError='',layoutReading=false,preview;
+ $: plan=layoutFile&&source&&!source.catalog&&review?.changes?inspectLayout(layoutFile,source,review.changes):null;
+ function inspectLayout(file,config,changes){
+  try{return planLayoutCopy(file,config,changes,snapshot)}
+  catch(e){return {issue:e.message}}
+ }
+ async function loadLayout(){
+  const file=layoutPicker.files[0];
+  if(!file)return;
+  layoutPicker.value='';
+  const token=++request;
+  layoutFile=null;
+  layoutReading=true;
+  layoutError='';
+  try{
+   const result=await readLayoutFile(file,snapshot,layout);
+   if(token===request)layoutFile=result;
+  }catch(e){if(token===request)layoutError=e.message}
+  finally{if(token===request)layoutReading=false}
+ }
  $: patch=edits.get(chosen?.index)??{};
  $: compatible=chosen?snapshot.rows.filter(row=>row.subtype===chosen.subtype&&row.widget===chosen.widget):[];
  $: review=inspect(source,edits,numbered);
@@ -21,6 +44,10 @@
   picker.value='';
   const token=++request;
   source=null;
+  layoutFile=null;
+  preview=null;
+  layoutError='';
+  layoutReading=false;
   chosen=null;
   edits=new Map();
   reading=true;
@@ -43,14 +70,21 @@
   if(row)edit(source.targets.get(row.id));
   select.selectedIndex=0;
  }
+ function downloadLayout(){
+  if(!plan?.render)return;
+  saveFile('layout-edited.json',plan.render);
+ }
  function download(){
   if(!review?.changes?.length)return;
+  saveFile(source.catalog?'items-edited.json':'config-edited.json',()=>source.render(review.changes));
+ }
+ function saveFile(name,render){
   try{
-   const text=source.render(review.changes);
+   const text=render();
    const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));
    const link=document.createElement('a');
    link.href=url;
-   link.download=source.catalog?'items-edited.json':'config-edited.json';
+   link.download=name;
    try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
   }catch{error='Не удалось создать копию файла.'}
  }
@@ -67,6 +101,7 @@
  <div class="body">
   {#if !source}
    <p><b>config.json</b> · Перенести локальные названия, вкладки и порядок элементов контроллера <bdi>{snapshot.id}</bdi> в копию его файла.</p>
+   <p>Затем можно выбрать <b>layout.json</b> для согласованной копии панели.</p>
    <p><b>items.json</b> · Изменить шаблоны для новых элементов.</p>
    <p>Выберите исходный JSON до 2 МБ. Файл останется в браузере. Исходник и настройки ESP не изменятся.</p>
   {/if}
@@ -102,6 +137,31 @@
    <h3>Элементы config.json · {source.items.length}</h3>
    <label class="number"><input type="checkbox" bind:checked={numbered}/>Задать order от 1 до {source.items.length} по текущему виду</label>
    <p>Учитываются все элементы, включая скрытые фильтрами. Порядок самих вкладок остаётся в браузере.</p>
+   <section class="layout-copy" aria-label="Раскладка панели">
+    <input hidden type="file" accept="application/json,.json" bind:this={layoutPicker} on:change={loadLayout}/>
+    <button disabled={layoutReading} on:click={()=>layoutPicker.click()}>{layoutFile?'Заменить layout.json':'Выбрать layout.json'}</button>
+    {#if layoutReading}<p role="status">Проверка раскладки…</p>{/if}
+    {#if layoutError||plan?.issue}
+     <p role="alert">{layoutError||plan.issue}</p>
+    {:else if plan}
+     <p role="status">Виджетов · {plan.preview.draft.count} · изменено {plan.summary.length}</p>
+     <button on:click={()=>preview=plan.preview} aria-haspopup="dialog">Предпросмотр панели</button>
+     {#if plan.summary.length}
+      <button class="save-layout" on:click={downloadLayout}>Скачать layout-edited.json</button>
+      <details>
+       <summary>Позиции и веса виджетов</summary>
+       <p>Индекс order начинается с нуля. Вес w задаёт порядок сортировки. После смены нумерации скачайте обе копии заново.</p>
+       <ol>
+        {#each plan.summary as item}
+         <li><bdi>{item.id}</bdi> · order {item.from} → {item.to} · w {item.weight}</li>
+        {/each}
+       </ol>
+      </details>
+     {:else}
+      <p>Исходная раскладка уже подходит.</p>
+     {/if}
+    {/if}
+   </section>
   {/if}
   {#if review?.changes}
    {#if review.changes.length}
@@ -113,7 +173,7 @@
       </li>
      {/each}
     </ol>
-   {:else}<p role="status">Нет изменений для скачивания.</p>{/if}
+   {:else}<p role="status">{source.catalog?'Нет изменений для скачивания.':'В config.json нет изменений.'}</p>{/if}
   {/if}
   {#if error||review?.issue}<p role="alert">{error||review.issue}</p>{/if}
  </div>
@@ -128,6 +188,7 @@
    <button disabled={!review?.changes?.length} on:click={download}>Скачать {source.catalog?'items-edited.json':'config-edited.json'}</button>
   </div>
  {/if}
+ {#if preview}<DraftPreview {preview} onClose={()=>preview=null}/>{/if}
 </dialog>
 
 <style>
@@ -137,6 +198,10 @@
  .body,.title,.footer{padding:12px 16px}
  .title,.footer{display:flex;align-items:center;gap:8px;justify-content:space-between;border-bottom:1px solid #dbe6e8}
  .body{overflow:auto}
+ .layout-copy{border-block:1px solid #dbe6e8;padding:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ .layout-copy p,.layout-copy details{flex-basis:100%;margin:0}
+ .layout-copy summary{padding:8px 0;color:#145856;cursor:pointer}
+ button.save-layout{background:#116964;color:white}
  .footer{border-top:1px solid #dbe6e8}
  .footer > button{background:#116964;color:white;flex:none}
  button.jump{font-size:14px;display:block;padding:0 0 5px;min-height:30px;border:none;text-decoration:underline}

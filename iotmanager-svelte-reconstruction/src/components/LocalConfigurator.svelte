@@ -173,7 +173,7 @@
    <p class="hint">«Порядок» — вес на ESP. Изменения видны только в этом браузере.{#if selected||term||visibility!=='all'} {selected?'Черновик и сортировка охватывают выбранную вкладку целиком.':'Черновик и сортировка охватывают весь список.'}{/if}</p>
    {/if}
    {#if copyOpen}
-    <PanelConfigCopy {snapshot} {fields} {order} onClose={()=>copyOpen=false}/>
+    <PanelConfigCopy {snapshot} {layout} {fields} {order} onClose={()=>copyOpen=false}/>
    {/if}
    {#if fileOpen}
     <LocalViewFile {snapshot} {layout} {storageKey} {order} {fields} {pageOrder} onClose={()=>fileOpen=false} onApply={imported}/>

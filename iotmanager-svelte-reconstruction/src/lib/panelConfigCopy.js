@@ -15,7 +15,7 @@ function indexRows(text){
  for(const {0:token,index} of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],:]/g)){
   if(token==='{'&&depth===1){
    keys=new Set();
-   rows.push({spans:new Map()});
+   rows.push({start:index,spans:new Map()});
    member=index+1;
   }
   if(depth===2&&token===':'){
@@ -28,10 +28,11 @@ function indexRows(text){
    const row=rows.at(-1);
    let end=index;
    while(end>start&&/\s/.test(text[end-1]))end--;
-   if(props.includes(key)){
+   if(props.includes(key)||key==='w'){
     while(start<end&&/\s/.test(text[start]))start++;
-    row.spans.set(key,{start,end});
+    row.spans.set(key,{member,start,end});
    }
+   if(token==='}')row.stop=index+1;
    row.end=end;
    member=index+1;
   }
@@ -51,7 +52,7 @@ function readItem(item,index,catalog){
   title:catalog?item.name:id};
 }
 
-export async function readPanelFile(file,snapshot,fields,order){
+export async function readRowFile(file,message){
  if(file.size>2*1024*1024)throw Error('Размер файла превышает 2 МБ.');
  let text,raw;
  try{
@@ -59,7 +60,13 @@ export async function readPanelFile(file,snapshot,fields,order){
   raw=JSON.parse(text.replace(/^\uFEFF/,''));
  }catch{throw Error('Не удалось прочитать JSON в кодировке UTF-8.')}
  if(!Array.isArray(raw)||!raw.length||raw.length>2048||
-    raw.some(row=>!row||typeof row!=='object'||Array.isArray(row)))throw Error(invalid);
+    raw.some(row=>!row||typeof row!=='object'||Array.isArray(row)))throw Error(message);
+ const rows=indexRows(text);
+ return {raw,render:(changes,sequence)=>patchText(text,rows,changes,sequence)};
+}
+
+export async function readPanelFile(file,snapshot,fields,order){
+ const {raw,render}=await readRowFile(file,invalid);
  const catalog=raw.some(row=>Object.hasOwn(row,'header')||Object.hasOwn(row,'num'));
  const numbers=new Set(),items=[];
  raw.forEach((row,index)=>{
@@ -72,7 +79,6 @@ export async function readPanelFile(file,snapshot,fields,order){
   items.push(readItem(row,index,catalog));
  });
  if(!items.length)throw Error(invalid);
- const rows=indexRows(text);
  const shown=presentationOrder(snapshot.rows.map(row=>displayRow(row,fields)),order);
  const targets=new Map(shown.map((row,i)=>[row.id,{descr:row.descr,page:row.page,order:i+1}]));
  let renumber=false;
@@ -87,7 +93,7 @@ export async function readPanelFile(file,snapshot,fields,order){
   const sorted=items.map(item=>({...item,order:byId.get(item.id).order,descr:targets.get(item.id).descr})).sort(compareItems);
   renumber=sorted.some((item,i)=>item.id!==shown[i].id);
  }
- return {catalog,items,renumber,targets,render:changes=>patchText(text,rows,changes)};
+ return {catalog,items,renumber,targets,render};
 }
 
 export function reviewCopy(source,edits,renumber=source.renumber){
@@ -113,13 +119,18 @@ export function reviewCopy(source,edits,renumber=source.renumber){
  return changes;
 }
 
-function patchText(text,rows,changes){
+function patchText(text,rows,changes,sequence){
  const replacements=[],additions=new Map();
  for(const {index,field,after} of changes){
   const row=rows[index];
   const span=row.spans.get(field);
   const value=JSON.stringify(after);
-  if(span)replacements.push({...span,value});
+  if(span&&after===undefined){
+   // A zero weight is omitted by makeLayout. Remove one adjacent comma too.
+   const first=span.member===row.start+1;
+   const end=first?text.indexOf(',',span.end)+1:span.end;
+   replacements.push({start:first?span.member:span.member-1,end,value:''});
+  }else if(span)replacements.push({...span,value});
   else{
    const suffix=additions.get(row.end)||'';
    additions.set(row.end,suffix+','+JSON.stringify(field)+':'+value);
@@ -133,5 +144,18 @@ function patchText(text,rows,changes){
   offset=end;
  }
  chunks.push(text.slice(offset));
- return chunks.join('');
+ const edited=chunks.join('');
+ if(!sequence)return edited;
+ // Only layout arrays move. Keep the separators, BOM and outer whitespace
+ // in their original positions and move complete, lossless object slices.
+ const parts=indexRows(edited);
+ const result=[];
+ offset=0;
+ for(const [index,part] of parts.entries()){
+  const next=parts[sequence[index]];
+  result.push(edited.slice(offset,part.start),edited.slice(next.start,next.stop));
+  offset=part.stop;
+ }
+ result.push(edited.slice(offset));
+ return result.join('');
 }
