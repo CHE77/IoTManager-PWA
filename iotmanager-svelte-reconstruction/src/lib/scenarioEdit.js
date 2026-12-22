@@ -64,7 +64,7 @@ function lineDiff(before,after){
  return {lines:b,blocks,changes};
 }
 
-function renderDraft(source,draft){
+export function renderDraft(source,draft){
  const {lines:b,blocks,changes}=lineDiff(source.text,draft);
  // Textareas normalize all separators to LF. Preserve existing endings at
  // aligned lines, reusing the first separator for newly inserted lines.

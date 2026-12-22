@@ -1,9 +1,12 @@
+import {draftChecker,previewResult} from './localScenarioPreview.js';
+import {digest} from './mqttChunks.js';
 import {LabTransport} from './transport.js';
 import {maxScenarioBytes} from './localScenario.js';
 import {compareItems,itemWeight} from './config.js';
 import {layoutRoot,validOrder} from './displayOrder.js';
 
 const configFrames=['itemsj','widget','config','settin'];
+const configHeader=new TextEncoder().encode('config|0012|');
 const scenarioHeader=new TextEncoder().encode('scenar|0012|');
 const publicFrames=new Set(['connection','params','status','charta','chartb','error']);
 const requests=new Set(['/','/params','/charts','/pi','/auth','/config']);
@@ -36,6 +39,7 @@ export function localRows(frames,layout){
 export class LocalTransport extends LabTransport {
  constructor(url,Socket=globalThis.WebSocket){
   super(url,Socket,true);
+  this.previewSources=new WeakMap();
  }
  send(cmd,value){
   if(!requests.has(cmd))throw Error('Только чтение');
@@ -47,11 +51,27 @@ export class LocalTransport extends LabTransport {
  receive(raw){
   const capture=this.configRead?.scenario;
   const p=this.pending;
+  if(typeof raw==='string'&&raw.startsWith('/scncheck|')){
+   if(!p?.previewId||this.socket!==this.authSocket)return;
+   const result=previewResult(raw,p.previewId,p.lines);
+   if(!result)return;
+   clearTimeout(p.timer);
+   this.pending=null;
+   p.resolve(result);
+   return;
+  }
+  if(capture&&p?.cmd==='/config'&&raw==='/scncap|1'){
+   if(!capture.next&&this.socket===this.authSocket&&globalThis.crypto?.subtle)
+    capture.previewSocket=this.socket;
+   return;
+  }
   if(this.configRead&&p?.cmd==='/config'&&typeof raw!=='string'){
    // The browser reassembles standard WS fragments. Keep the original bytes
    // only for this explicit read, before generic UTF-8 decoding strips the BOM.
    const bytes=raw instanceof Uint8Array?raw:new Uint8Array(raw);
    const header=String.fromCharCode(...bytes.subarray(0,6));
+   if(header==='config'&&capture?.previewSocket&&configHeader.every((v,i)=>bytes[i]===v))
+    capture.hash=digest(bytes.subarray(configHeader.length)).catch(()=>null);
    if(header==='scenar'){
     if(!capture)return;
     if(capture.file||capture.invalid||capture.next!==configFrames.indexOf('settin')||
@@ -79,6 +99,9 @@ export class LocalTransport extends LabTransport {
    throw Error('Нарушен порядок или формат пакетов сценария.');
   if(capture.oversize)throw Error('Файл на ESP больше 512 КБ.');
   if(!capture.file?.size)throw Error('ESP не передал сценарий. Файл может быть пуст или недоступен.');
+  const hash=await capture.hash;
+  if(hash&&this.authSocket===capture.previewSocket&&this.socket===capture.previewSocket)
+   this.previewSources.set(capture.file,draftChecker(this,this.socket,hash,capture.file));
   return capture.file;
  }
  async readElements(layout,scenario=null){

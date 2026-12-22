@@ -197,3 +197,78 @@ test('scenario requires final settings on the same socket and cannot survive an 
   assert.deepEqual(socket.commands,['/config']);
  }
 });
+
+async function previewSource(t,{auth=true,cap=true}={}){
+ const {transport,socket}=await fixture(t);
+ if(auth){
+  transport.authRequired=true;
+  const login=transport.login('local','fixture');
+  await next();
+  socket.receive('/authok|');
+  await login;
+ }
+ const read=transport.readScenario(layout,localRows(frames,layout));
+ await next();
+ if(cap)socket.receive('/scncap|1');
+ const original='\uFEFF# test\r\nif a then b=1';
+ respond(socket,[original]);
+ const file=await read;
+ return {transport,socket,original,check:transport.previewSources.get(file)};
+}
+
+test('preview is absent on older or open controllers and generic sends stay denied',async t=>{
+ for(const options of [{auth:false},{cap:false}]){
+  const {check,transport,socket}=await previewSource(t,options);
+  assert.equal(check,undefined);
+  assert.throws(()=>transport.send('/scncheck','draft'));
+  assert.ok(!socket.commands.includes('/scncheck'));
+ }
+});
+
+test('authenticated preview binds exact original, config and draft and accepts only its own reply',async t=>{
+ const {check,transport,socket,original}=await previewSource(t);
+ const {createHash}=await import('node:crypto');
+ const sha=s=>createHash('sha256').update(s).digest('hex');
+ const text='\uFEFF# 🌡|draft\r\nif a b=3';
+ let sent;
+ const ready=new Promise(resolve=>{socket.send=msg=>{sent=msg;resolve()}});
+ const messages=[];
+ transport.subscribe(msg=>messages.push(msg));
+ const report=check(text,()=>true);
+ await ready;
+ const [,id]=sent.split('|');
+ assert.match(id,/^[0-9a-f]{16}$/);
+ assert.equal(sent,['/scncheck',id,sha(JSON.stringify(frames.config)),sha(original),sha(text),text].join('|'));
+ await assert.rejects(check(text,()=>true));
+ socket.receive('/scncheck|wrong|valid|0');
+ socket.receive('/scncheck|'+id+'|unknown|0');
+ socket.receive('/scncheck|'+id+'|then|4');
+ socket.receive('/scncheck|'+id+'|valid|1');
+ assert.ok(transport.pending);
+ socket.receive('/scncheck|'+id+'|then|2');
+ assert.deepEqual(await report,{ok:false,message:'После условия ожидается then.',line:2});
+ assert.deepEqual(messages,[]);
+ assert.equal(transport.pending,null);
+});
+
+test('oversize, stale draft, disconnect or lost authentication prevent preview',async t=>{
+ const {check,transport,socket}=await previewSource(t);
+ await assert.rejects(check('я'.repeat(4097),()=>true));
+ let current=true;
+ const draft=check('if a then b=3',()=>current);
+ current=false;
+ await assert.rejects(draft);
+ socket.receive('/authreq|');
+ await assert.rejects(check('if a then b=3',()=>true));
+ assert.ok(!socket.commands.includes('/scncheck'));
+ transport.close();
+ await assert.rejects(check('if a then b=3',()=>true));
+});
+
+test('preview timeout never resends the draft',async t=>{
+ const {check,transport,socket}=await previewSource(t);
+ transport.requestTimeout=20;
+ await assert.rejects(check('if a then b=3',()=>true),/Нет ответа/);
+ assert.equal(transport.pending,null);
+ assert.equal(socket.commands.filter(c=>c==='/scncheck').length,1);
+});

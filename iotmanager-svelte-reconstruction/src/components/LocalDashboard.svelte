@@ -60,7 +60,8 @@
   if(!current||reading)throw Error('Чтение с ESP сейчас недоступно.');
   reading=true;
   try{
-   return await current.readScenario(layout,scenario.snapshot);
+   const file=await current.readScenario(layout,scenario.snapshot);
+   return {file,preview:current.previewSources.get(file)};
   }finally{
    if(current===transport)reading=false;
   }

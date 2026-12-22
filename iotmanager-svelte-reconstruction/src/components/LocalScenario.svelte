@@ -1,13 +1,15 @@
 <script>
  import {onMount,onDestroy,tick} from 'svelte';
  import {downloadScenario,filterReferences,inspectScenario,readLocalScenario} from '../lib/localScenario.js';
- import {planScenarioEdit,reviewScenario} from '../lib/scenarioEdit.js';
+ import {planScenarioEdit,reviewScenario,renderDraft} from '../lib/scenarioEdit.js';
 
  import ScenarioCopy from './ScenarioCopy.svelte';
  import {canRenameReference} from '../lib/scenarioDiagnostics.js';
 
  export let rows,controller,onClose,connected,readScenario;
  let fromEsp=false,loadingEsp=false;
+ let preview=null,checking=false,diagnostic=null;
+ $: if(!connected){preview=null;diagnostic=null}
  let check=null,checkError='',reviewOpen=false;
  const messages={
   unchanged:'Исходник на ESP не изменился.',
@@ -32,6 +34,7 @@
  }
 
  function clearReview(){
+  diagnostic=null;
   check=null;
   reviewOpen=false;
   checkError='';
@@ -102,7 +105,7 @@
   reading=loadingEsp=true;
   error='';
   try{
-   const file=await readScenario();
+   const {file,preview:checkDraft}=await readScenario();
    if(token!==request||!connected)return;
    let result;
    try{result=await readLocalScenario(file,rows)}
@@ -119,6 +122,7 @@
    }else{
     resetSelection();
     report=result;
+    preview=checkDraft;
     fromEsp=true;
    }
   }catch(e){
@@ -129,12 +133,37 @@
    if(token===request)reading=loadingEsp=false;
   }
  }
+ async function previewOnEsp(){
+  if(!connected||!preview||!editing||reading||pending||error)return;
+  const token=++request,reviewed=report;
+  const current=()=>token===request&&connected&&editing&&!pending&&reviewed===report;
+  diagnostic=null;
+  checking=reading=true;
+  try{
+   const {text}=renderDraft(source,draft);
+   const size=new TextEncoder().encode(text).length;
+   if(size>8192){
+    diagnostic={message:'В черновике '+size+' байт с учётом переносов строк. Предел ESP — 8192 байта. Текст остался в браузере.'};
+    return;
+   }
+   const result=await preview(text,current);
+   if(!current())return;
+   const {line}=result;
+   const start=line?draft.split('\n').slice(0,line-1).join('\n').length+(line>1?1:0):0;
+   diagnostic={...result,start,end:start+draft.slice(start).split('\n',1)[0].length};
+  }catch{
+   if(current())diagnostic={message:'Ответ ESP не получен. Проверьте подключение и повторите вход.'};
+  }finally{
+   if(token===request)checking=reading=false;
+  }
+ }
  async function openFile(){
   const file=picker.files[0];
   picker.value='';
   if(!file)return;
   const token=++request;
   copying=fromEsp=false;
+  preview=null;
   report=null;
   resetSelection();
   reading=true;
@@ -202,10 +231,23 @@
    {/if}
   </div>
   {#if !connected}<p class="warning" role="status">Связь с ESP потеряна. {#if report}Текст остался в этом окне. {/if}Список элементов получен до отключения.</p>{/if}
-  {#if reading}<p role="status">{loadingEsp?'Чтение scenario.txt с ESP…':'Проверка привязок…'}</p>
+  {#if editing&&fromEsp&&connected&&preview}
+   <div class="preview">
+    <span>Текст черновика будет передан на ESP без шифрования. До 8192 байт, без записи и запуска.</span>
+    <button class="check-esp" disabled={reading||pending||!!error||!draft.trim()} on:click={previewOnEsp}>Проверить на ESP</button>
+   </div>
+   {#if diagnostic}
+    <div class="preview" class:warning={!diagnostic.ok} role="status">
+     <span>ESP · {diagnostic.message}</span>
+     {#if diagnostic.line}<button class="jump-error" on:click={()=>jump(diagnostic)}>Строка {diagnostic.line}</button>{/if}
+    </div>
+   {/if}
+  {/if}
+  {#if checking}<p role="status">ESP проверяет черновик…</p>
+  {:else if reading}<p role="status">{loadingEsp?'Чтение scenario.txt с ESP…':'Проверка привязок…'}</p>
   {:else if !report}
    <p>{#if connected}Прочитайте scenario.txt с ESP или откройте свой файл.{:else}Откройте свой файл scenario.txt.{/if} Поддерживается UTF-8 до 512 КБ. Проверка охватывает все элементы контроллера, включая элементы без виджета.</p>
-   <p>Создайте сценарий с нуля или отредактируйте копию файла. Исходник останется без изменений. Сценарий не запускается, не отправляется на ESP и не сохраняется после закрытия окна.</p>
+   <p>Создайте сценарий с нуля или отредактируйте копию файла. Исходник останется без изменений. Сценарий не запускается. Черновик удаляется при закрытии окна.</p>
   {/if}
   {#if editing&&fromEsp}
    {#if checkError}
@@ -226,7 +268,7 @@
      <span>На ESP · {report.counts.local}</span>
      {#if report.counts.unknown}<span class="missing">Вне ESP · {report.counts.unknown}</span>{/if}
      {#if report.counts.event}<span>Событий · {report.counts.event}</span>{/if}
-     {#if editing&&!report.issues.length&&draft.trim()}<span>Ошибок разбора нет</span>{/if}
+     {#if editing&&!report.issues.length&&draft.trim()}<span>{preview?'Браузер · первичный разбор пройден':'Ошибок разбора нет'}</span>{/if}
     {/if}
    </div>
    {#if !pending&&!report.complete}<p class="warning" role="alert">Проверка остановлена. Показаны только разобранные ссылки.</p>{/if}
@@ -282,7 +324,7 @@
       {:else}<p>Ссылок на элементы не найдено.</p>{/if}
      </div>
     </div>
-    <p class="note">{#if editing}Черновик хранится только в этом окне. Чтобы скачать копию, нажмите «Сравнить». {/if}Выберите ID для перехода к строке. Проверка без запуска. Команды, аргументы и сетевые ID требуют ручной проверки.</p>
+    <p class="note">{#if editing}Чтобы скачать копию, нажмите «Сравнить». {/if}Выберите ID для перехода к строке. {#if !preview}Команды, аргументы и сетевые ID требуют ручной проверки.{/if}</p>
    {/if}
   {/if}
  </div>
@@ -296,8 +338,9 @@
  dialog{box-sizing:border-box;width:min(1060px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:12px;padding:0;color:#203846;overflow-wrap:anywhere}
  dialog[open]{display:flex;flex-direction:column}
  dialog::backdrop{background:#102b3c80}
- .heading,.intro,.summary,.nav,.filters,.review{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap}
- .review{margin-top:8px;padding:6px 10px;background:#edf5f7;font-size:14px}
+ .heading,.intro,.summary,.nav,.filters,.review,.preview{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap}
+ .review,.preview{margin-top:8px;padding:6px 10px;background:#edf5f7;font-size:14px}
+ .preview span{flex:1 1 240px}
  .heading,.body{padding:12px 16px}
  .heading{border-bottom:1px solid #dbe6e8}
  h2{font-size:1.2rem;margin:0}

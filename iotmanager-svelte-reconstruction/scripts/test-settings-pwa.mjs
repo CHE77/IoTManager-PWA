@@ -1137,6 +1137,17 @@ async function checkDisplayOrder(browser,url) {
           queueMicrotask(()=>this.onmessage({data:this.authorized?'/authok|':'/authfail|'}));
           return;
         }
+        if(command==='/scncheck'){
+          const [,id,config,base,target,...payload]=message.split('|');
+          if(!this.authorized||![config,base,target].every(s=>/^[a-f0-9]{64}$/.test(s)))return;
+          window.previewText=payload.join('|');
+          const respond=()=>this.onmessage({data:'/scncheck|'+id+'|'+window.previewReply});
+          if(window.delayPreview)window.releasePreview=respond;
+          else queueMicrotask(respond);
+          return;
+        }
+        if(frames.requireLogin&&command==='/config'&&this.authorized&&window.allowPreview)
+          queueMicrotask(()=>this.onmessage({data:'/scncap|1'}));
         if(frames.requireLogin&&command==='/config'&&!this.authorized){
           queueMicrotask(()=>this.onmessage({data:'/authreq|'}));
           return;
@@ -1310,6 +1321,7 @@ async function checkDisplayOrder(browser,url) {
   await requestScenario('bad\0text');
   await page.shows('ESP передал некорректный текст сценария.');
   assert.equal(await currentText(),espText.slice(1).replaceAll('\r\n','\n'));
+  await page.evaluate('window.allowPreview=true');
   await requestScenario('if a then b=2');
   await page.until('document.querySelector(".local-scenario textarea")?.value==="if a then b=2"','fresh scenario');
   assert.deepEqual(await page.evaluate('sent.filter(c=>c!=="/pi")'),[...previous,...Array(4).fill('/config')]);
@@ -1378,6 +1390,30 @@ async function checkDisplayOrder(browser,url) {
   assert.deepEqual(await page.evaluate('sent.filter(c=>c!=="/pi")'),[...previous,...Array(10).fill('/config')]);
   assert.equal(await scenarioStorage(),stored);
   console.log('LAN ESP review passed: unchanged, identical, conflict, missing, stale, cached comparison, no writes');
+  const previewDraft=async (reply,delayed=false)=>{
+    await page.until('document.querySelector(".check-esp")?.disabled===false','preview enabled');
+    await page.evaluate('window.previewReply='+JSON.stringify(reply)+';window.delayPreview='+delayed+';document.querySelector(".check-esp").click()');
+  };
+  await page.shows('Текст черновика будет передан на ESP без шифрования');
+  await replaceDraft('# test|draft\nif a b=3');
+  await previewDraft('then|2');
+  await page.shows('После условия ожидается then.');
+  assert.equal(await page.evaluate('window.previewText'),'# test|draft\nif a b=3');
+  await page.evaluate('document.querySelector(".jump-error").click()');
+  assert.equal(await page.evaluate('document.querySelector(".local-scenario textarea").selectionStart'),13);
+  await replaceDraft('if a then b=3');
+  await previewDraft('valid|0',true);
+  await page.until('!!window.releasePreview','preview delayed');
+  await replaceDraft('if a then b=4');
+  await page.evaluate('window.releasePreview()');
+  await page.until('document.querySelector(".check-esp")?.disabled===false','preview stale');
+  assert.ok(await page.evaluate('!document.body.innerText.includes("ESP принял синтаксис")'));
+  await replaceDraft('if a then b=3');
+  await previewDraft('valid|0');
+  await page.shows('ESP принял синтаксис и привязки.');
+  assert.equal(await scenarioStorage(),stored);
+  assert.deepEqual(await page.evaluate('sent.filter(c=>c!=="/pi").slice(-3)'),Array(3).fill('/scncheck'));
+  console.log('LAN authenticated preview passed: explicit draft, line navigation and stale results');
   await page.evaluate('window.simulateClose()');
   await page.shows('Связь с ESP потеряна.');
   assert.equal(await currentText(),'if a then b=3');
