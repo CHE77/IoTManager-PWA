@@ -1,14 +1,12 @@
 #pragma once
 #include "LocalScenarioTransaction.h"
-#include "LocalScenarioBindings.h"
+#include "LocalScenarioPreview.h"
 #include "classes/IoTScenario.h"
 #include <memory>
 #include <new>
 
 #if IOTM_LOCAL_SCENARIO_J2
 namespace iotm_rpc { namespace scenario {
-
-constexpr size_t maxProgramBytes=8192;
 
 // Read the selected J1 file once. Hash the bytes actually supplied to the
 // firmware lexer, including the optional UTF-8 BOM. Never treat I/O as EOF.
@@ -19,23 +17,7 @@ class StagedInput final : public CandidateInput {
     uint8_t buffer[chunk];
     size_t left=0, pos=0, count=0;
     bool ok=false;
-    uint8_t continuation=0, low=0x80, high=0xbf;
-    bool validByte(uint8_t c) {
-        if (continuation) {
-            if (c<low || c>high) return false;
-            low=0x80; high=0xbf;
-            --continuation;
-            return true;
-        }
-        if (c<0x80) return c!=0;
-        if (c<0xc2 || c>0xf4) return false;
-        continuation=c<0xe0 ? 1 : c<0xf0 ? 2 : 3;
-        if (c==0xe0) low=0xa0;
-        if (c==0xed) high=0x9f;
-        if (c==0xf0) low=0x90;
-        if (c==0xf4) high=0x8f;
-        return true;
-    }
+    ProgramUtf8 utf8;
 public:
     StagedInput(Store& disk,Path path):reader(disk,path) {
         ok=disk.stat(path,left)==Read::Present && left<=maxProgramBytes && reader.size(left);
@@ -51,16 +33,16 @@ public:
                 return -1;
             }
             left-=count;
-            pos=first && count>=3 && !memcmp(buffer,"\xef\xbb\xbf",3) ? 3 : 0;
+            pos=first ? leadingBom(buffer,count) : 0;
             if (pos==count) return -1;
         }
         const uint8_t c=buffer[pos++];
-        if (!validByte(c)) { ok=false; return -1; }
+        if (!utf8.validByte(c)) { ok=false; return -1; }
         return c;
     }
     bool complete(const Digest& target) {
         Digest actual;
-        return ok && !continuation && !left && pos==count && reader.close() &&
+        return ok && utf8.complete() && !left && pos==count && reader.close() &&
                hash.finish(actual) && actual==target;
     }
 };
@@ -68,18 +50,22 @@ public:
 // Single synchronous owner. The caller supplies permission and resource
 // checks and excludes other writers for the entire call.
 class Activation {
+    static bool parseTree(IoTScenario& candidate,CandidateInput& input,Bindings& bindings) {
+        candidate._bindings=&bindings;
+        candidate._input=&input;
+        candidate.parseRules();
+        candidate._input=nullptr;
+        candidate._bindings=nullptr;
+        return !candidate._parseError;
+    }
+
     template<class Store, class Check>
     static bool parse(IoTScenario& candidate,Store& disk,Path path,
                       const Revision& next,Check& approved,BindingIssue* issue) {
         std::unique_ptr<StagedInput<Store>> stream(new (std::nothrow) StagedInput<Store>(disk,path));
         if (!stream) return false;
         Bindings bindings(issue);
-        candidate._bindings=&bindings;
-        candidate._input=stream.get();
-        candidate.parseRules();
-        candidate._input=nullptr;
-        candidate._bindings=nullptr;
-        if (candidate._parseError || !stream->complete(next.scenario)) return false;
+        if (!parseTree(candidate,*stream,bindings) || !stream->complete(next.scenario)) return false;
         stream.reset();
         return bindings.current() && approved(next) && bindings.current();
     }
@@ -110,6 +96,40 @@ class Activation {
     }
 
 public:
+    // No file creation, approval callback, event dispatch or tree swap.
+    template<class Store>
+    static Preview preview(const IoTScenario& active,const Transaction& tx,Store& disk,
+                           const Revision& expected,const Digest& target,
+                           const uint8_t* bytes,size_t size) {
+        Revision current;
+        if (active._execDepth || active._updating || active._pendingFileName.length() ||
+            active.file || !tx.snapshot(current)) return {PreviewCode::Blocked};
+        if (!(current==expected)) return {PreviewCode::Conflict};
+        DraftInput input(bytes,size);
+        const Preview frame=input.check<typename Store::Hasher>(target);
+        if (frame.code!=PreviewCode::Valid) return frame;
+        if (!tx.consistent(disk)) return {PreviewCode::Storage};
+
+        std::unique_ptr<IoTScenario> candidate(new (std::nothrow) IoTScenario);
+        if (!candidate) return {PreviewCode::Resources};
+        BindingIssue issue;
+        Bindings bindings(&issue);
+        const bool parsed=parseTree(*candidate,input,bindings);
+        const int line=candidate->_tokenLine;
+        const auto problem=candidate->_problem;
+        candidate.reset();
+        if (!tx.consistent(disk)) return {PreviewCode::Storage};
+        if (problem==ParseProblem::Limit) return {PreviewCode::Limit,line};
+        if (problem==ParseProblem::Memory) return {PreviewCode::Resources,line};
+        if (issue.error!=BindingError::None || !bindings.current()) {
+            if (issue.error==BindingError::Memory) return {PreviewCode::Resources,issue.line};
+            return {PreviewCode::Binding,issue.line,issue.error};
+        }
+        if (!parsed || !input.complete())
+            return {PreviewCode::Syntax,line,BindingError::None,problem};
+        return {PreviewCode::Valid};
+    }
+
     // Only the installed file may populate the initial dispatch index.
     template<class Store>
     static bool start(IoTScenario& active,Transaction& tx,Store& disk,BindingIssue* issue) {

@@ -377,6 +377,143 @@ void uncertainOwner() {
     run(recovered,2);
 }
 
+const uint8_t* bytesOf(const std::string& text) {
+    return reinterpret_cast<const uint8_t*>(text.data());
+}
+
+// Observe the actual LittleFS program and erase callbacks, not just
+// equality of the final flash image after a validation request.
+void previewDrafts() {
+    using P=PreviewCode;
+    using E=BindingError;
+    Volume v(fresh());
+    IoTScenario engine;
+    Coordinator<Disk> owner(v.disk,engine);
+    const auto base=version(a);
+    auto submit=[&](const std::string& text) {
+        return owner.preview(base,digest(text),bytesOf(text),text.size());
+    };
+    assert(submit(b).code==P::Blocked && owner.inspect()==Boot::Ready);
+    assert(submit(b).code==P::Blocked && owner.start());
+    const auto before=v.chip.bytes;
+    const auto writes=output.writes;
+    std::vector<Image> mutations;
+    v.chip.snapshots=&mutations;
+    using S=ParseProblem;
+    auto check=[&](const std::string& text,P expected,int row=0,E detail=E::None,
+                   S cause=S::None) {
+        const Preview report=submit(text);
+        assert(report.code==expected && report.line==row && report.binding==detail && report.problem==cause);
+        Revision still;
+        assert(owner.revision(still) && still==base);
+    };
+    check(a,P::Valid);
+    check(b,P::Valid);
+    check("if a then {if b then b=3 else b=4}",P::Valid);
+    check("if a then b.doByInterval()",P::Valid);
+    check("",P::Size);
+    check(std::string(8193,'#'),P::Size);
+    assert(owner.preview(base,digest(a),nullptr,a.size()).code==P::Size);
+    const std::string mixed="\xef\xbb\xbf# one\r\n# two\r# three\n";
+    check(mixed+"if a then missing=1",P::Binding,4,E::Missing);
+    check(mixed+"if a then b.unknown()",P::Binding,4,E::UnknownCommand);
+    check(mixed+"if a then b.setInterval()",P::Binding,4,E::Arity);
+    check(mixed+"if a then b.setInterval(-2147483648)",P::Binding,4,E::Argument);
+    check(mixed+"if a then onInit++",P::Binding,4,E::Assignment);
+    check(mixed+"if a b=4",P::Syntax,4,E::None,S::ExpectedThen);
+    check(mixed+"if a then b=1.2.3",P::Syntax,4,E::None,S::InvalidNumber);
+    check(mixed+"if a then b=\"unfinished\ntext",P::Syntax,4,E::None,S::UnclosedString);
+    check(mixed+"if a then {b=1\nif a then }",P::Syntax,5,E::None,S::UnexpectedToken);
+    check(mixed+"garbage",P::Syntax,4,E::None,S::ExpectedIf);
+    check(mixed+"if a then b.()",P::Syntax,4,E::None,S::ExpectedCommand);
+    check(mixed+"if a then b.change",P::Syntax,4,E::None,S::ExpectedOpenParen);
+    check(mixed+"if (a then b=1",P::Syntax,4,E::None,S::ExpectedCloseParen);
+    check(mixed+"if a then {b=1",P::Syntax,4,E::None,S::ExpectedCloseBlock);
+    check(mixed+"if a then b.setInterval(1 2)",P::Syntax,4,E::None,S::ArgumentSeparator);
+    check(mixed+"if a then b="+std::string(33,'1'),P::Limit,4);
+    check(mixed+"if a then b="+std::string(10,'!')+"a",P::Limit,4);
+    check(mixed+"if a then "+std::string(65,'a')+"=1",P::Limit,4);
+    check(mixed+"if a then b=\""+std::string(513,'a')+"\"",P::Limit,4);
+    check(mixed+"#\xf0\x9f",P::Encoding,4);
+    check(mixed+"#\xed\xa0\x80",P::Encoding,4);
+    check(mixed+std::string(1,'\0'),P::Encoding,4);
+    std::string full="#"+std::string(254,'x')+"\xf0\x9f\x8c\xa1\n"+a;
+    full+="#"+std::string(8192-full.size()-1,'x');
+    check(full,P::Valid);
+    assert(owner.preview(base,digest(b.substr(3)),bytesOf(b),b.size()).code==P::ContentMismatch);
+    assert(owner.preview(base,digest(a),bytesOf("bad"),3).code==P::ContentMismatch);
+    assert(owner.preview(version(c),digest(b),bytesOf(b),b.size()).code==P::Conflict);
+    Revision stale{digest("[]"),base.scenario};
+    assert(owner.preview(stale,digest(b),bytesOf(b),b.size()).code==P::Conflict);
+    check(c,P::Valid);
+    assert(output.writes==writes && mutations.empty() && before==v.chip.bytes);
+    bool busy=false;
+    onYield=[&] {busy=submit(b).code==P::Blocked;};
+    run(engine,1);
+    onYield=nullptr;
+    assert(busy && mutations.empty());
+    v.chip.snapshots=nullptr;
+
+    // A preview cannot authorize a later save or retain its bindings.
+    Input first(b);
+    auto deny=[&](const Revision&) {assert(submit(c).code==P::Blocked);return false;};
+    assert(owner.save(base,digest(b),first,b.size(),deny)==Result::Rejected);
+    run(engine,1);
+    Input second(b);
+    Allow allow;
+    assert(owner.save(base,digest(b),second,b.size(),allow)==Result::Stored && allow.calls==1);
+    assert(submit(c).code==P::Conflict);
+    run(engine,2);
+}
+
+struct ObservedDisk : Disk {
+    using Disk::Disk;
+    std::function<void()> observe;
+    bool revision(Revision& value) {
+        if (observe) observe();
+        return Disk::revision(value);
+    }
+};
+
+void previewRecheck() {
+    using P=PreviewCode;
+    for(bool mutateBinding:{false,true}) {
+        Volume v(fresh());
+        ObservedDisk disk(&v.fs);
+        IoTScenario engine;
+        Coordinator<ObservedDisk> owner(disk,engine);
+        assert(owner.inspect()==Boot::Ready && owner.start());
+        unsigned reads=0;
+        auto submit=[&] {return owner.preview(version(a),digest(c),bytesOf(c),c.size());};
+        disk.observe=[&] {
+            assert(submit().code==P::Blocked);
+            Input input(c);
+            Allow allow;
+            assert(owner.save(version(a),digest(c),input,c.size(),allow)==Result::Blocked);
+            assert(!input.pos && !allow.calls);
+            if (++reads==2) {
+                if (mutateBinding) output.subtype="Timer";
+                else v.put(cfg,"[]");
+            }
+        };
+        const Preview report=submit();
+        disk.observe=nullptr;
+        assert(reads==2);
+        if (mutateBinding) {
+            assert(report.code==P::Binding && report.binding==BindingError::Changed && report.line==1);
+            output.subtype="Variable";
+            assert(submit().code==P::Valid);
+        } else {
+            assert(report.code==P::Storage && submit().code==P::Blocked);
+            Revision out;
+            assert(!owner.revision(out));
+        }
+        assert(v.get(live)==a);
+        run(engine,1);
+    }
+    std::puts("J5 read-only draft diagnostics, dispatch, storage and binding rechecks passed");
+}
+
 void uncertain() {
     Volume v(fresh());
     LostAck disk(&v.fs);
@@ -403,6 +540,8 @@ int main(){
     bootOwner();
     recoveredPrograms();
     uncertainOwner();
+    previewDrafts();
+    previewRecheck();
     readErrors();
     boundary();
     std::puts("J2 detached parse, approval, save, restore and uncertain outcome passed");

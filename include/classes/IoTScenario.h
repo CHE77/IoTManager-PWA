@@ -34,19 +34,37 @@ struct CandidateInput {
 }}
 #endif
 
+namespace iotm_rpc { namespace scenario {
+enum class ParseProblem : uint8_t {
+    None, UnexpectedToken, ExpectedIf, ExpectedThen, ExpectedCommand,
+    ExpectedOpenParen, ExpectedCloseParen, ArgumentSeparator, ExpectedCloseBlock,
+    InvalidNumber, UnclosedString, Limit, Memory
+};
+}}
+
 class IoTScenario {
+    using Problem=iotm_rpc::scenario::ParseProblem;
 #if IOTM_LOCAL_SCENARIO_J2
     friend class iotm_rpc::scenario::Activation;
     iotm_rpc::scenario::CandidateInput* _input = nullptr;
     iotm_rpc::scenario::Bindings* _bindings = nullptr;
     int _tokenLine = 1;
     bool _lastCR = false;
+    Problem _problem = Problem::None;
     bool _updating = false;
     unsigned _tokens = 0;
     bool checking() const { return _input != nullptr; }
 #else
     static bool checking() { return false; }
 #endif
+    void reject(Problem problem) {
+#if IOTM_LOCAL_SCENARIO_J2
+        if (_input && !_parseError) _problem=problem;
+#else
+        (void)problem;
+#endif
+        _parseError=true;
+    }
     void parseRules();
     void reloadPending();
     String IdentifierStr;     
@@ -69,7 +87,7 @@ class IoTScenario {
     bool _currentParentInElse = false;
 
     int GetTokPrecedence();
-    ExprAST *Error(const String &Str);
+    ExprAST *Error(const String &Str,Problem problem=Problem::UnexpectedToken);
 
     ExprAST *ParseIdentifierExpr(bool callFromCondition);
     ExprAST *ParseNumberExpr(bool negative = false);

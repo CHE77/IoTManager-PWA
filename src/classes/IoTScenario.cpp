@@ -644,7 +644,7 @@ if (isalpha(LastChar) || LastChar == '_') {
 IdentifierStr = String((char)LastChar);
 while (isalnum((LastChar = getLastChar())) || LastChar == '_') {
 IdentifierStr += (char)LastChar;
-if (checking() && IdentifierStr.length() > 64) { _parseError = true; return tok_eof; }
+if (checking() && IdentifierStr.length() > 64) { reject(Problem::Limit); return tok_eof; }
 }
 if (IdentifierStr == "if") return tok_if;
 if (IdentifierStr == "then") return tok_then;
@@ -657,7 +657,8 @@ NumStr = "";
 bool dot = false;
 do {
 if (checking()) {
-    if (NumStr.length() >= 32 || (LastChar == '.' && dot)) { _parseError = true; return tok_eof; }
+    if (NumStr.length() >= 32) { reject(Problem::Limit); return tok_eof; }
+    if (LastChar == '.' && dot) { reject(Problem::InvalidNumber); return tok_eof; }
     if (LastChar == '.') dot = true;
 }
 NumStr += (char)LastChar;
@@ -669,7 +670,7 @@ if (LastChar == '"') {
 IdentifierStr = "";
 LastChar = getLastChar();
 while (LastChar != '"' && LastChar != EOF) {
-if (checking() && IdentifierStr.length() >= 512) { _parseError = true; return tok_eof; }
+if (checking() && IdentifierStr.length() >= 512) { reject(Problem::Limit); return tok_eof; }
 if (LastChar == '\\') {
 LastChar = getLastChar();
 if (LastChar == '"') IdentifierStr += '"';
@@ -680,7 +681,7 @@ IdentifierStr += (char)LastChar;
 }
 LastChar = getLastChar();
 }
-if (LastChar == EOF && checking()) _parseError = true;
+if (LastChar == EOF && checking()) reject(Problem::UnclosedString);
 LastChar = getLastChar();
 return tok_string;
 }
@@ -717,7 +718,8 @@ if (_input && (++_tokens > 256
     || ESP.getFreeContStack() < 1024 || ESP.getFreeHeap() < 6144 || ESP.getMaxFreeBlockSize() < 1024
 #endif
 )) {
-    _parseError = true;
+    _tokenLine = curLine;
+    reject(_tokens > 256 ? Problem::Limit : Problem::Memory);
     return CurTok = tok_eof;
 }
 #endif
@@ -729,9 +731,9 @@ if (BinopPrecedence[i].op == CurTok) return BinopPrecedence[i].prec;
 }
 return -1;
 }
-ExprAST *IoTScenario::Error(const String &Str) {
+ExprAST *IoTScenario::Error(const String &Str,Problem problem) {
 if (!checking()) Serial.printf("Scenario error in line %d: %s\n", curLine, Str.c_str());
-_parseError = true;
+reject(problem);
 return nullptr;
 }
 ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
@@ -745,7 +747,7 @@ String Cmd = "";
 getNextToken();
 if (CurTok == '.') {
 getNextToken();
-if (checking() && CurTok != tok_identifier) return Error(F("Expected command"));
+if (checking() && CurTok != tok_identifier) return Error(F("Expected command"),Problem::ExpectedCommand);
 Cmd = IdentifierStr;
 #if IOTM_LOCAL_SCENARIO_J2
 if (_bindings && (!Cmd.length() || Cmd!=IdentifierStr)) {
@@ -754,7 +756,7 @@ if (_bindings && (!Cmd.length() || Cmd!=IdentifierStr)) {
 }
 #endif
 getNextToken();
-if (checking() && CurTok != '(') return Error(F("Expected '('"));
+if (checking() && CurTok != '(') return Error(F("Expected '('"),Problem::ExpectedOpenParen);
 }
 if (CurTok != '(') {
 #if IOTM_LOCAL_SCENARIO_J2
@@ -787,7 +789,7 @@ Args.push_back(Arg);
 if (CurTok == ')') break;
 if (CurTok != ',') {
 deleteAll(Args);
-return Error(F("Expected ')' or ',' in argument list"));
+return Error(F("Expected ')' or ',' in argument list"),Problem::ArgumentSeparator);
 }
 getNextToken();
 }
@@ -816,7 +818,7 @@ ExprAST *V = ParseExpression(callFromCondition);
 if (!V) return nullptr;
 if (CurTok != ')') {
 delete V;
-return Error(F("expected ')'"));
+return Error(F("expected ')'"),Problem::ExpectedCloseParen);
 }
 getNextToken();
 return V;
@@ -838,7 +840,7 @@ return nullptr;
 bracketsList.push_back(Expr);
 if (CurTok == tok_eof) {
 deleteAll(bracketsList);
-return Error(F("Expected '}'"));
+return Error(F("Expected '}'"),Problem::ExpectedCloseBlock);
 }
 }
 getNextToken();
@@ -864,7 +866,7 @@ std::vector<uint32_t> localHashes = std::move(_condHashes);
 _condHashes = std::move(savedHashes);
 if (CurTok != tok_then) {
 delete Cond;
-return Error(F("expected then"));
+return Error(F("expected then"),Problem::ExpectedThen);
 }
 getNextToken();
 IfExprAST *previousParent = _currentParentIf;
@@ -872,11 +874,11 @@ bool previousInElse = _currentParentInElse;
 IfExprAST *node = new (std::nothrow) IfExprAST(Cond, nullptr, nullptr, &localHashes, _currentParentIf, _currentParentInElse);
 if (!node) {
 delete Cond;
-return Error(F("Out of memory"));
+return Error(F("Out of memory"),Problem::Memory);
 }
 if (!node->hasHashes(localHashes.size())) {
     delete node;
-    return Error(F("Incomplete event index"));
+    return Error(F("Incomplete event index"),Problem::Memory);
 }
 _currentParentIf = node;
 _currentParentInElse = false;
@@ -913,7 +915,7 @@ struct Depth {
     explicit Depth(int& d) : depth(d) { ++depth; }
     ~Depth() { --depth; }
 } guard(_ifDepth);
-if (checking() && _ifDepth > 8) return Error(F("Nesting limit"));
+if (checking() && _ifDepth > 8) return Error(F("Nesting limit"),Problem::Limit);
 #endif
 switch (CurTok) {
 default:
@@ -1012,7 +1014,7 @@ void IoTScenario::parseRules() {
     while (CurTok != tok_eof && !_parseError) {
         if (CurTok != tok_if) {
             if (checking()) {
-                _parseError = true;
+                reject(Problem::ExpectedIf);
                 break;
             }
             getNextToken();

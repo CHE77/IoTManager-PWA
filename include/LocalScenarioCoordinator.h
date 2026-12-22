@@ -49,6 +49,17 @@ public:
         return ok;
     }
 
+    Preview preview(const Revision& expected,const Digest& target,
+                    const uint8_t* bytes,size_t size) {
+        if (state!=State::Ready) return {PreviewCode::Blocked};
+        state=State::Busy;
+        const Preview report=Activation::preview(engine,tx,disk,expected,target,bytes,size);
+        // Evidence that the mounted store no longer matches the running
+        // revision closes the same gate as an uncertain write.
+        state=report.code==PreviewCode::Storage?State::Blocked:State::Ready;
+        return report;
+    }
+
     template<class Source,class Check>
     Result save(const Revision& expected,const Digest& target,Source& input,
                 size_t size,Check& approved,BindingIssue* issue=nullptr) {
