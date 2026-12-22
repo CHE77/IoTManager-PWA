@@ -1,7 +1,7 @@
 // Exercise the real firmware lexer, parser, event index and evaluator.
 #include "scenario_fixture.h"
 #include "../../src/classes/IoTScenario.cpp"
-#include "LocalScenarioCoordinator.h"
+#include "LocalScenarioWs.h"
 
 namespace {
 void run(IoTScenario& active,float expected) {
@@ -514,6 +514,54 @@ void previewRecheck() {
     std::puts("J5 read-only draft diagnostics, dispatch, storage and binding rechecks passed");
 }
 
+std::string hexDigest(const std::string& text) {
+    const auto d=digest(text);
+    std::string result;
+    for (auto byte:d.bytes) {
+        const char* digits="0123456789abcdef";
+        result+=digits[byte>>4];
+        result+=digits[byte&15];
+    }
+    return result;
+}
+
+void localPreviewFrames() {
+    Volume v(fresh());
+    IoTScenario engine;
+    Coordinator<Disk> owner(v.disk,engine);
+    assert(owner.inspect()==Boot::Ready && owner.start());
+    const std::string id="0123456789abcdef|";
+    const std::string prefix=id+hexDigest(config)+"|"+hexDigest(a)+"|";
+    const std::string draft="\xef\xbb\xbf# test|draft\r\nif a then b=32";
+    const auto payload=prefix+hexDigest(draft)+"|"+draft;
+    PreviewReply reply{};
+    auto send=[&](const std::string& frame,bool secured=true,bool auth=true) {
+        return previewFrame(owner,secured,auth,bytesOf(frame),frame.size(),reply);
+    };
+    std::vector<Image> mutations;
+    v.chip.snapshots=&mutations;
+    const auto writes=output.writes;
+    assert(!send(payload,false,true) && !send(payload,true,false));
+    for (size_t n=0;n<=212;++n) assert(!send(payload.substr(0,n)));
+    for (size_t i:{0,16,17,81,82,146,147,211}) {
+        auto bad=payload;
+        bad[i]='X';
+        assert(!send(bad));
+    }
+    assert(!send(payload+std::string(8192,'x')));
+    assert(send(payload) && reply=="/scncheck|"+id+"valid|0");
+    assert(send(payload+"x") && reply=="/scncheck|"+id+"mismatch|0");
+    const std::string invalid="# first\nif a then privateId=1";
+    assert(send(prefix+hexDigest(invalid)+"|"+invalid) && reply=="/scncheck|"+id+"missing|2");
+    const std::string syntax="# first\nif a b=1";
+    assert(send(prefix+hexDigest(syntax)+"|"+syntax) && reply=="/scncheck|"+id+"then|2");
+    assert(send(id+hexDigest("[]")+payload.substr(81)) && reply=="/scncheck|"+id+"conflict|0");
+    assert(mutations.empty() && writes==output.writes && v.get(live)==a);
+    v.chip.snapshots=nullptr;
+    run(engine,1);
+    std::puts("J6 authenticated local preview framing and no mutation passed");
+}
+
 void uncertain() {
     Volume v(fresh());
     LostAck disk(&v.fs);
@@ -542,6 +590,7 @@ int main(){
     uncertainOwner();
     previewDrafts();
     previewRecheck();
+    localPreviewFrames();
     readErrors();
     boundary();
     std::puts("J2 detached parse, approval, save, restore and uncertain outcome passed");

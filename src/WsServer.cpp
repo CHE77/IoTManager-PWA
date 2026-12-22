@@ -4,6 +4,9 @@
 #include "RpcSettingsBackend.h"
 #include "RpcLocalSavePolicy.h"
 #include "LocalScenarioMode.h"
+#if IOTM_LOCAL_SCENARIO_J4
+#include "LocalScenarioWs.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 extern IoTScenario iotScen;
@@ -209,7 +212,21 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             //----------------------------------------------------------------------//
 
             // отвечаем данными на запрос страницы
+#if IOTM_LOCAL_SCENARIO_J4
+            else if (headerStr == "/scncheck|") {
+                iotm_rpc::scenario::PreviewReply reply;
+                if (num<WEBSOCKETS_CLIENT_MAX &&
+                    iotm_rpc::scenario::localPreview(webAuthEnabled(),wsClientAuthenticated[num],
+                        payload+headerLenth,length-headerLenth,reply))
+                    standWebSocket.sendTXT(num,reply);
+            }
+#endif
             else if (headerStr == "/config|") {
+#if IOTM_LOCAL_SCENARIO_J4
+                if (num<WEBSOCKETS_CLIENT_MAX && wsClientAuthenticated[num] && webAuthEnabled() &&
+                    iotm_rpc::scenario::previewAvailable())
+                    standWebSocket.sendTXT(num,"/scncap|1");
+#endif
                 sendFileToWsByFrames("/items.json", "itemsj", "", num, WEB_SOCKETS_FRAME_SIZE);
                 sendFileToWsByFrames("/widgets.json", "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
                 sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);

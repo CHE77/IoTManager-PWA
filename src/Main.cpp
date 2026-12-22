@@ -7,7 +7,7 @@
 #if IOTM_LOCAL_SCENARIO_J4
 #include "LocalSettingsLittleFs.h"
 #include "LocalScenarioLittleFs.h"
-#include "LocalScenarioCoordinator.h"
+#include "LocalScenarioWs.h"
 #endif
 #ifndef IOTM_RPC_CRYPTO_SELFTEST
 #define IOTM_RPC_CRYPTO_SELFTEST 0
@@ -31,6 +31,20 @@
 #endif
 
 IoTScenario iotScen;  // объект управления сценарием
+
+#if IOTM_LOCAL_SCENARIO_J4
+namespace iotm_rpc { namespace scenario {
+using ScenarioDisk=LittleFs<ScenarioSha256>;
+static Coordinator<ScenarioDisk>* owner=nullptr;
+bool previewAvailable() {
+    Revision current;
+    return owner && owner->revision(current);
+}
+bool localPreview(bool protectedWeb,bool authenticated,const uint8_t* data,size_t n,PreviewReply& reply) {
+    return owner && previewFrame(*owner,protectedWeb,authenticated,data,n,reply);
+}
+}}
+#endif
 
 String volStrForSave = "";
 // unsigned long currentMillis; // это сдесь лишнее
@@ -189,7 +203,7 @@ void setup() {
 #endif
 #if IOTM_LOCAL_SCENARIO_J4
     // E2 has already checked the non-formatting mount. Share that mount.
-    using ScenarioDisk = iotm_rpc::scenario::LittleFs<iotm_rpc::scenario::ScenarioSha256>;
+    using iotm_rpc::scenario::ScenarioDisk;
     static ScenarioDisk scenarioDisk(iotm_rpc::local_fs::LittleFsAccess::mounted());
     static iotm_rpc::scenario::Coordinator<ScenarioDisk> scenarios(scenarioDisk,iotScen);
     const auto inspected = scenarios.inspect();
@@ -256,6 +270,7 @@ void setup() {
     // подготавливаем сценарии
 #if IOTM_LOCAL_SCENARIO_J4
     if (scenarios.start()) {
+        iotm_rpc::scenario::owner=&scenarios;
         Serial.println(F("Local scenario J4: READY"));
     } else {
         Serial.println(F("Local scenario J4: BLOCKED (scenario inactive)"));
